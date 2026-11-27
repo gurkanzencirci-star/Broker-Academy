@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -27,8 +28,23 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+          sdkmanager --version
+
+          set +o pipefail
+          yes | sdkmanager --licenses
+          set -o pipefail
 
       - name: Install dependencies
         run: npm install --legacy-peer-deps
@@ -63,7 +79,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Prepare APK artifact
         run: |
@@ -80,5 +96,5 @@ jobs:
 
       - name: Summary
         run: |
-          echo "### BrokerAcademy Android APK Hazır" >> $GITHUB_STEP_SUMMARY
-          echo "Yukarıdaki **Artifacts** bölümünden **BrokerAcademy-Android-APK** dosyasını indirip Android telefonunuza doğrudan kurabilirsiniz." >> $GITHUB_STEP_SUMMARY
+          echo "### BrokerAcademy Android APK Hazır" >> "$GITHUB_STEP_SUMMARY"
+          echo "Artifacts bölümünden BrokerAcademy-Android-APK dosyasını indirin." >> "$GITHUB_STEP_SUMMARY"
