@@ -1,0 +1,215 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidFavoriteMarket(val) {
+      return val in ['Kripto', 'BIST 100', 'ABD Hisse', 'Emtia & Altın', 'Forex'];
+    }
+
+    function isValidExperience(val) {
+      return val in ['Başlangıç', 'Orta Düzey', 'İleri Düzey', 'Kurumsal'];
+    }
+
+    function isValidForumCategory(val) {
+      return val in ['Teknik Analiz', 'Kaldıraç Stratejisi', 'BIST Gündem', 'Kripto Sinyal', 'İmparatorluk'];
+    }
+
+    // Validation Blueprints (Anti-Update-Gap)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'username', 'bio',
+          'holdingName', 'favoriteMarket', 'experienceLevel',
+          'avatarColor', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'username', 'bio',
+          'holdingName', 'favoriteMarket', 'experienceLevel',
+          'avatarColor', 'photoURL', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32
+        && data.username.matches('^[a-zA-Z0-9_\\.]+$')
+        && data.bio is string && data.bio.size() <= 240
+        && data.holdingName is string && data.holdingName.size() >= 2 && data.holdingName.size() <= 60
+        && isValidFavoriteMarket(data.favoriteMarket)
+        && isValidExperience(data.experienceLevel)
+        && data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 20
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'username', 'bio', 'holdingName',
+          'favoriteMarket', 'avatarColor', 'rankTitle', 'level', 'visibility', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'username', 'bio', 'holdingName',
+          'favoriteMarket', 'avatarColor', 'photoURL', 'rankTitle', 'level', 'visibility', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == request.auth.uid && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
+        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32
+        && data.username.matches('^[a-zA-Z0-9_\\.]+$')
+        && data.bio is string && data.bio.size() <= 240
+        && data.holdingName is string && data.holdingName.size() >= 2 && data.holdingName.size() <= 60
+        && isValidFavoriteMarket(data.favoriteMarket)
+        && data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 20
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.rankTitle is string && data.rankTitle.size() >= 2 && data.rankTitle.size() <= 60
+        && data.level is number && data.level >= 1 && data.level <= 99
+        && data.visibility == 'public'
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveChatMessage(data) {
+      return data.keys().hasAll([
+          'authorUid', 'authorName', 'authorRank', 'avatarColor',
+          'symbol', 'sentiment', 'text', 'visibility', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid', 'authorName', 'authorRank', 'avatarColor',
+          'symbol', 'sentiment', 'text', 'visibility', 'createdAt'
+        ])
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60
+        && data.authorRank is string && data.authorRank.size() >= 2 && data.authorRank.size() <= 60
+        && data.avatarColor is string && data.avatarColor.size() >= 4 && data.avatarColor.size() <= 20
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 16
+        && data.sentiment in ['Boğa', 'Ayı', 'Nötr']
+        && data.text is string && data.text.size() >= 2 && data.text.size() <= 300
+        && data.visibility == 'public'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCommunityPost(data) {
+      return data.keys().hasAll([
+          'authorUid', 'authorName', 'rankTitle', 'level', 'category',
+          'symbol', 'livePriceLabel', 'title', 'content', 'visibility', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'authorUid', 'authorName', 'rankTitle', 'level', 'category',
+          'symbol', 'livePriceLabel', 'title', 'content', 'visibility', 'createdAt'
+        ])
+        && data.authorUid is string && data.authorUid == request.auth.uid && isValidId(data.authorUid)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60
+        && data.rankTitle is string && data.rankTitle.size() >= 2 && data.rankTitle.size() <= 60
+        && data.level is number && data.level >= 1 && data.level <= 99
+        && isValidForumCategory(data.category)
+        && data.symbol is string && data.symbol.size() >= 2 && data.symbol.size() <= 16
+        && data.livePriceLabel is string && data.livePriceLabel.size() >= 1 && data.livePriceLabel.size() <= 40
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 120
+        && data.content is string && data.content.size() >= 8 && data.content.size() <= 1000
+        && data.visibility == 'public'
+        && data.createdAt is timestamp;
+    }
+
+    // 1. Private User Profile (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'username', 'bio', 'holdingName',
+          'favoriteMarket', 'experienceLevel', 'avatarColor', 'photoURL', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // 2. Public Non-PII Trader Profiles
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId) && existing().visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'username', 'bio', 'holdingName',
+          'favoriteMarket', 'avatarColor', 'photoURL', 'rankTitle', 'level', 'updatedAt'
+        ]);
+      allow delete: if isVerifiedUser() && isValidId(userId) && isOwner(userId);
+    }
+
+    // 3. Real-Time Live Market Chat (Members + Live-Data Bots in Client)
+    match /liveChat/{messageId} {
+      allow get: if isValidId(messageId) && existing().visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidLiveChatMessage(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(messageId)
+        && existing().authorUid == request.auth.uid;
+    }
+
+    // 4. Community Real-Price Forum Posts
+    match /communityPosts/{postId} {
+      allow get: if isValidId(postId) && existing().visibility == 'public';
+      allow list: if resource.data.visibility == 'public';
+      allow create: if isVerifiedUser()
+        && isValidId(postId)
+        && isValidCommunityPost(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(postId)
+        && existing().authorUid == request.auth.uid;
+    }
+  }
+}

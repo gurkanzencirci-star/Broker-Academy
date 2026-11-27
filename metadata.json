@@ -1,0 +1,8 @@
+{
+  "name": "Finans İmparatorluğu — Broker & Tycoon Simülatörü",
+  "description": "Anlık canlı piyasa verileriyle spot ve 125x kaldıraçlı demo alım-satım, BIST, emtia, Copy Trade, finansal okuryazarlık akademisi, 165+ terimler sözlüğü, portföy raporlama ve maaşlı çalışanlı holding & para imparatorluğu simülasyonu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

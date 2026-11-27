@@ -1,0 +1,298 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private member account profile and preferences including PII (email). Strictly restricted to owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\.]+$"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "holdingName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "favoriteMarket": {
+          "type": "string",
+          "enum": ["Kripto", "BIST 100", "ABD Hisse", "Emtia & Altın", "Forex"]
+        },
+        "experienceLevel": {
+          "type": "string",
+          "enum": ["Başlangıç", "Orta Düzey", "İleri Düzey", "Kurumsal"]
+        },
+        "avatarColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "username",
+        "bio",
+        "holdingName",
+        "favoriteMarket",
+        "experienceLevel",
+        "avatarColor",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Publicly visible non-PII trader identity card for community, chat, and leaderboard display.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\.]+$"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "holdingName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "favoriteMarket": {
+          "type": "string",
+          "enum": ["Kripto", "BIST 100", "ABD Hisse", "Emtia & Altın", "Forex"]
+        },
+        "avatarColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "rankTitle": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "level": {
+          "type": "number"
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "username",
+        "bio",
+        "holdingName",
+        "favoriteMarket",
+        "avatarColor",
+        "rankTitle",
+        "level",
+        "visibility",
+        "updatedAt"
+      ]
+    },
+    "LiveChatMessage": {
+      "title": "LiveChatMessage",
+      "description": "Real-time member message in the live market commentary chat room.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "authorRank": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "avatarColor": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "sentiment": {
+          "type": "string",
+          "enum": ["Boğa", "Ayı", "Nötr"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "authorRank",
+        "avatarColor",
+        "symbol",
+        "sentiment",
+        "text",
+        "visibility",
+        "createdAt"
+      ]
+    },
+    "CommunityPost": {
+      "title": "CommunityPost",
+      "description": "Member market analysis post published in the community forum anchored to live prices.",
+      "type": "object",
+      "properties": {
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "rankTitle": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "level": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Teknik Analiz", "Kaldıraç Stratejisi", "BIST Gündem", "Kripto Sinyal", "İmparatorluk"]
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "livePriceLabel": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 120
+        },
+        "content": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 1000
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "authorUid",
+        "authorName",
+        "rankTitle",
+        "level",
+        "category",
+        "symbol",
+        "livePriceLabel",
+        "title",
+        "content",
+        "visibility",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile containing email and preferences; strictly owner-accessible."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII public member profile cards."
+    },
+    "/liveChat/{messageId}": {
+      "schema": { "$ref": "#/entities/LiveChatMessage" },
+      "description": "Real-time member messages in the live market commentary chat room."
+    },
+    "/communityPosts/{postId}": {
+      "schema": { "$ref": "#/entities/CommunityPost" },
+      "description": "Real-price member market analysis posts in the community forum."
+    }
+  }
+}
