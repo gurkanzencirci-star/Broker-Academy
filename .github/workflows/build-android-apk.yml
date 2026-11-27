@@ -47,7 +47,16 @@ jobs:
           set -o pipefail
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        shell: bash
+        run: |
+          npm install --legacy-peer-deps
+
+          REACT_VERSION=$(node -p "require('react/package.json').version")
+          echo "Detected React version: $REACT_VERSION"
+
+          npm install "react-is@$REACT_VERSION" --legacy-peer-deps
+
+          node -e "console.log('react-is resolved:', require.resolve('react-is'))"
 
       - name: Build web bundle (Vite + PWA)
         run: npm run build
@@ -65,9 +74,11 @@ jobs:
             for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
               IFS=':' read -r DENSITY SIZE FG_SIZE <<< "$spec"
               DIR="android/app/src/main/res/mipmap-${DENSITY}"
+
               if [ -d "$DIR" ]; then
                 convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher.png"
                 convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher_round.png"
+
                 if [ -f "public/pwa-maskable-512x512.png" ]; then
                   convert public/pwa-maskable-512x512.png -resize "${FG_SIZE}x${FG_SIZE}" "$DIR/ic_launcher_foreground.png"
                 fi
