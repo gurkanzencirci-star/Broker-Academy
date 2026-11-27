@@ -110,7 +110,15 @@ export const HoldingOperationsView: React.FC<HoldingOperationsViewProps> = ({ en
       {/* Visual Operations & AI Mining Datacenter Hero Banner */}
       <div className="media-hero-dark relative rounded-2xl overflow-hidden border border-[#2B3139] min-h-[155px] flex flex-col justify-end p-5">
         <img
-          src={tab === 'mining' ? APP_IMAGES.miningDatacenter : tab === 'mail' ? APP_IMAGES.signalsBanner : APP_IMAGES.quantDesk}
+          src={
+            tab === 'mining'
+              ? APP_IMAGES.miningDatacenter
+              : tab === 'mail'
+              ? APP_IMAGES.researchDesk
+              : tab === 'consulting'
+              ? APP_IMAGES.holdingBoardroom
+              : APP_IMAGES.hrTeamOffice
+          }
           alt="Holding Operasyon ve Mining Merkezi"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover"

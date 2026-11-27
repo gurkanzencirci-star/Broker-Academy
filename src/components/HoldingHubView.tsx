@@ -26,6 +26,15 @@ import {
   TrendingUp,
   Zap,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  Cell,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useAppSettings } from '../contexts/AppSettingsContext';
 import {
   HOLDING_DEPARTMENTS,
@@ -38,12 +47,13 @@ import { GameEngine } from '../hooks/useGameEngine';
 import { HoldingDeptId, HoldingSubTab } from '../types';
 import { formatMoney } from '../utils/formatters';
 import { BankingVaultView } from './BankingVaultView';
+import { EmpireCity3DView } from './EmpireCity3DView';
 import { EmpireView } from './EmpireView';
 import { HoldingBoardroomMissionsView } from './HoldingBoardroomMissionsView';
 import { HoldingIpoView } from './HoldingIpoView';
 import { HoldingOperationsView } from './HoldingOperationsView';
 import { CreditScoreGauge, HoldingCrest } from './RankEmblem';
-import { VisualBannerItem, VisualBannerNav } from './VisualBannerNav';
+import { ZncFinanceView } from './ZncFinanceView';
 
 interface HoldingHubViewProps {
   engine: GameEngine;
@@ -221,6 +231,8 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
 }) => {
   const {
     state,
+    dayProgressPct,
+    zncMetrics,
     netWorthTry,
     empireValueTry,
     totalLoanDebtTry,
@@ -237,6 +249,7 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
 
   const { t } = useAppSettings();
   const [subTab, setSubTab] = useState<HoldingSubTab>(initialSubTab);
+  const [zncView, setZncView] = useState<'ceo' | 'desks'>('ceo');
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(state.holdingName);
   const [directive, setDirective] = useState<BoardDirective>('balanced');
@@ -277,9 +290,10 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
         )
       : 0;
 
-  // Revenue breakdown slices for SVG Donut Chart
+  // Revenue breakdown slices for Visual Chart
   const revenueSlices = useMemo(() => {
     const raw = [
+      { label: 'ZncFinance Borsa', value: Math.max(0, earningsBreakdown.zncFinanceDailyTry ?? 0), color: '#F59E0B' },
       { label: 'İştirak Şirketler', value: Math.max(0, earningsBreakdown.companiesDailyTry), color: '#FCD535' },
       { label: 'Mining Çiftliği', value: Math.max(0, earningsBreakdown.miningDailyNetTry), color: '#0ECB81' },
       { label: 'Broker Ekibi', value: Math.max(0, earningsBreakdown.employeesLastDailyPnlTry), color: '#38BDF8' },
@@ -369,384 +383,574 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
     setTimeout(() => setReportSent(false), 2500);
   };
 
+  const ipoTargetTry = 100_000_000;
+  const ipoProgressPct = Math.min(100, Math.round((netWorthTry / ipoTargetTry) * 100));
+  const synergyScore = Math.min(
+    100,
+    Math.round(
+      ownedCompaniesCount * 6 +
+        totalDeptLevels * 2.5 +
+        state.officeLevel * 7 +
+        state.employees.length * 4
+    )
+  );
+  const dailyDividendBonusTry = Math.max(
+    75_000,
+    Math.round(
+      (empireValueTry * 0.008 + Math.max(0, earningsBreakdown.dailyNetCashflowTry) * 0.35) *
+        (1 + synergyScore / 100)
+    )
+  );
+  const canClaimDividend = dividendClaimedDay < state.day;
+
+  const handleClaimDividend = () => {
+    if (!canClaimDividend) return;
+    setDividendClaimedDay(state.day);
+    resolveCeoEvent({
+      eventId: `hold_div_day_${state.day}`,
+      choiceLabel: 'Temettü Tahsilatı',
+      cashDeltaTry: dailyDividendBonusTry,
+      xpDelta: 120 + synergyScore,
+      creditDelta: 4,
+      won: true,
+      note: `Gün ${state.day} Holding temettü ve sinerji primi kasaya aktarıldı`,
+    });
+  };
+
+  const holdingBannerTabs: {
+    id: HoldingSubTab;
+    labelTr: string;
+    labelEn: string;
+    subTr: string;
+    subEn: string;
+    badge?: string;
+    accent: string;
+    image: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    {
+      id: 'overview',
+      labelTr: 'Yönetim Kurulu',
+      labelEn: 'Boardroom',
+      subTr: 'Bilanço & Kararlar',
+      subEn: 'P&L & M&A Desk',
+      badge: `Sv.${totalDeptLevels}`,
+      accent: '#FCD535',
+      image: APP_IMAGES.holdingBoardroom,
+      icon: Layers,
+    },
+    {
+      id: 'city3d',
+      labelTr: '3D Finans Şehri',
+      labelEn: '3D Metropolis',
+      subTr: 'Canlı Kule & İnşaat',
+      subEn: 'Interactive 3D HQ',
+      badge: '3D',
+      accent: '#38BDF8',
+      image: APP_IMAGES.empireCity3d,
+      icon: Sparkles,
+    },
+    {
+      id: 'meetings',
+      labelTr: 'Toplantı & Görevler',
+      labelEn: 'Meetings & Ops',
+      subTr: 'Stratejik Dosyalar',
+      subEn: 'Executive Missions',
+      badge: readyCorporateMissions > 0 ? `${readyCorporateMissions} HAZIR` : 'AKTİF',
+      accent: '#A78BFA',
+      image: APP_IMAGES.researchDesk,
+      icon: CalendarClock,
+    },
+    {
+      id: 'operations',
+      labelTr: 'Ekip & Oto-İK',
+      labelEn: 'Team & Auto-HR',
+      subTr: 'Broker & Mining',
+      subEn: 'Staff & Mining Rigs',
+      badge: `${state.employees.length} EKİP`,
+      accent: '#0ECB81',
+      image: APP_IMAGES.hrTeamOffice,
+      icon: Briefcase,
+    },
+    {
+      id: 'ipo',
+      labelTr: state.ipo.status === 'listed' ? `BIST: ${state.ipo.ticker}` : 'Halka Arz (IPO)',
+      labelEn: state.ipo.status === 'listed' ? `BIST: ${state.ipo.ticker}` : 'IPO Launchpad',
+      subTr: 'Gong & Sermaye',
+      subEn: 'BIST Listing Desk',
+      badge: `%${ipoMetrics.readinessPct}`,
+      accent: '#F59E0B',
+      image: APP_IMAGES.ipoGong,
+      icon: BellRing,
+    },
+    {
+      id: 'banking',
+      labelTr: 'Banka & Kredi',
+      labelEn: 'Banking & Vaults',
+      subTr: 'Kredi & Mevduat',
+      subEn: 'Credit & Yield',
+      badge: state.activeLoans.length > 0 ? `${state.activeLoans.length} KREDİ` : `${state.creditScore}`,
+      accent: '#10B981',
+      image: APP_IMAGES.bankVault,
+      icon: Landmark,
+    },
+    {
+      id: 'companies',
+      labelTr: 'İştirak & Merkez',
+      labelEn: 'Subsidiaries',
+      subTr: 'Sanayi & Ofisler',
+      subEn: 'Firms & HQ Tiers',
+      badge: `${ownedCompaniesCount} ŞİRKET`,
+      accent: '#EC4899',
+      image: APP_IMAGES.industryComplex,
+      icon: Building2,
+    },
+    {
+      id: 'zncfinance',
+      labelTr: 'ZncFinance CEO',
+      labelEn: 'ZncFinance CEO',
+      subTr: 'Aracı Kurum Raporu',
+      subEn: 'Brokerage Report',
+      badge: state.zncFinance?.established ? 'LİSANSLI' : 'KUR',
+      accent: '#FCD535',
+      image: APP_IMAGES.zncHqSkyline,
+      icon: BarChart3,
+    },
+  ];
+
   return (
     <div className="space-y-5 animate-page-enter">
-      {/* Executive Holding Boardroom Command Center */}
-      <div className="media-hero-dark relative rounded-2xl overflow-hidden border border-slate-800/80 shadow-xl bg-[#0B0F17]">
+      {/* 1. Cinematic Holding HQ Hero Banner */}
+      <section className="relative rounded-2xl bg-[#0C111B] border border-white/[0.08] overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.45)]">
         <img
           src={APP_IMAGES.holdingTower}
-          alt={t('Holding Yönetim Paneli', 'Corporate Holding Command Center')}
+          alt={state.holdingName}
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-22"
+          className="absolute inset-0 w-full h-full object-cover opacity-35 pointer-events-none select-none"
         />
-        <div className="hero-scrim absolute inset-0 bg-gradient-to-br from-[#090D16]/96 via-[#0D1320]/92 to-[#131C2E]/84" />
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'linear-gradient(100deg, rgba(6,9,15,0.96) 0%, rgba(9,13,22,0.85) 55%, rgba(9,13,22,0.52) 100%)',
+          }}
+        />
 
         <div className="relative z-10 p-5 sm:p-6 space-y-5">
+          {/* Top Row: Crest + Identity + Instant Executive Action Buttons */}
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="hidden sm:block pt-0.5 shrink-0">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="hidden sm:block shrink-0">
                 <HoldingCrest officeLevel={state.officeLevel} />
               </div>
-              <div className="space-y-1.5 min-w-0">
-                <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-[#FCD535] flex flex-wrap items-center gap-2">
-                  <span>{t('HOLDİNG YÖNETİM KURULU', 'CORPORATE HOLDING BOARDROOM')}</span>
-                  <span className="text-slate-600">·</span>
-                  <span style={{ color: gradeInfo.badgeColor }}>{gradeInfo.grade}</span>
-                  <span className="text-slate-600">·</span>
-                  <span className="text-slate-200">{currentOffice.name}</span>
-                  <span className="text-slate-600">·</span>
-                  <span className="text-[#0ECB81] font-mono tabular-nums">
-                    {t('Kredi Notu', 'Credit')} {state.creditScore}
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span
+                    className="px-2 py-0.5 rounded-md font-extrabold text-[10.5px] uppercase tracking-wider border"
+                    style={{
+                      backgroundColor: `${gradeInfo.badgeColor}1C`,
+                      borderColor: `${gradeInfo.badgeColor}45`,
+                      color: gradeInfo.badgeColor,
+                    }}
+                  >
+                    {gradeInfo.grade}
+                  </span>
+                  <span className="text-[#CBD5E1] font-semibold truncate">{currentOffice.name}</span>
+                  <span className="text-white/20">·</span>
+                  <span className="font-mono font-bold text-[#0ECB81] tabular-nums">
+                    {t('FAVÖK', 'EBITDA')} %{profitMarginPct}
                   </span>
                 </div>
 
                 {editingName ? (
-                  <div className="flex items-center gap-2 max-w-md">
+                  <div className="flex items-center gap-2 max-w-md pt-0.5">
                     <input
                       type="text"
                       value={nameDraft}
                       maxLength={42}
                       onChange={(e) => setNameDraft(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && saveName()}
-                      className="flex-1 bg-[#0B0E11] border border-[#FCD535] rounded-xl px-3 py-1.5 font-display font-bold text-lg text-white focus:outline-none"
+                      className="flex-1 bg-[#070B13] border border-[#FCD535] rounded-xl px-3 py-1.5 font-display font-bold text-base text-white focus:outline-none"
                       autoFocus
                     />
                     <button
                       type="button"
                       onClick={saveName}
-                      className="px-3 py-2 rounded-xl gold-gradient text-[#0B0E11] font-bold text-xs flex items-center gap-1 cursor-pointer"
+                      className="px-3 py-1.5 rounded-xl gold-gradient text-[#0B0E11] font-bold text-xs flex items-center gap-1 cursor-pointer"
                     >
-                      <Check className="w-4 h-4" />
+                      <Check className="w-3.5 h-3.5" />
                       {t('Kaydet', 'Save')}
                     </button>
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex items-center gap-2">
                     <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white tracking-tight truncate">
                       {state.holdingName}
                     </h1>
                     <button
                       type="button"
                       onClick={() => setEditingName(true)}
-                      className="p-1.5 rounded-lg bg-white/8 border border-white/15 hover:border-[#FCD535] text-slate-300 hover:text-[#FCD535] transition-colors cursor-pointer shrink-0"
+                      className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.14] text-[#9AA6B8] hover:text-[#FCD535] transition-colors cursor-pointer shrink-0"
                       title={t('Holding Unvanını Düzenle', 'Rename Holding')}
                     >
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 )}
-
-                <p className="text-xs text-slate-300 max-w-2xl">
-                  {t(
-                    'İştirak şirketleri, kurumsal broker kadrosu, oto-İK prim & performans sistemi, yönetim kurulu toplantıları, departman Ar-Ge’si ve BIST halka arz operasyonları tek merkezde.',
-                    'Manage subsidiaries, corporate broker teams, auto-HR payroll & bonuses, boardroom meetings, R&D departments, bank credit lines, and your BIST IPO from one executive cockpit.'
-                  )}
-                </p>
               </div>
             </div>
 
+            {/* Instant Executive Action Buttons */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
+                disabled={!canClaimDividend}
+                onClick={handleClaimDividend}
+                className={`h-10 px-3.5 rounded-xl font-extrabold text-xs flex items-center gap-1.5 whitespace-nowrap transition-all ${
+                  canClaimDividend
+                    ? 'bg-[#0ECB81] hover:bg-[#10B981] text-[#05130C] cursor-pointer shadow-lg shadow-[#0ECB81]/20'
+                    : 'bg-[#0D1422]/80 border border-white/[0.08] text-[#7D8899] cursor-not-allowed'
+                }`}
+              >
+                <Coins className="w-3.5 h-3.5" />
+                <span>
+                  {canClaimDividend
+                    ? `${t('Temettü Al', 'Claim Dividend')} (+${formatMoney(dailyDividendBonusTry, state.currency, state.usdTryRate, true)})`
+                    : t(`Gün ${state.day} Alındı ✓`, `Day ${state.day} Claimed ✓`)}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={handleRequestReport}
-                className="bg-white/8 border border-white/15 hover:border-[#38BDF8] text-white font-semibold text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-2 cursor-pointer transition-colors"
+                className="h-10 px-3.5 rounded-xl bg-[#0D1422]/90 hover:bg-[#152035] border border-white/[0.12] text-white font-bold text-xs flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
               >
-                <FileSpreadsheet className="w-4 h-4 text-[#38BDF8]" />
-                {reportSent
-                  ? t('Bilanço Gönderildi ✓', 'Report Sent ✓')
-                  : t('Bilanço İste', 'Balance Sheet')}
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#38BDF8]" />
+                <span>
+                  {reportSent
+                    ? t('Bilanço Gönderildi ✓', 'Report Sent ✓')
+                    : t('Bilanço İste', 'Balance Sheet')}
+                </span>
               </button>
               <button
                 type="button"
-                onClick={() => setSubTab('ipo')}
-                className="bg-white/8 border border-[#FCD535]/45 hover:border-[#FCD535] text-[#FCD535] font-bold text-xs px-3.5 py-2.5 rounded-xl flex items-center gap-2 cursor-pointer transition-colors"
+                onClick={() => setSubTab('city3d')}
+                className="h-10 px-4 rounded-xl gold-gradient text-[#07090D] font-extrabold text-xs flex items-center gap-1.5 cursor-pointer hover:brightness-105 shadow-lg shadow-[#FCD535]/15 whitespace-nowrap"
               >
-                <BellRing className="w-4 h-4" />
-                {state.ipo.status === 'listed'
-                  ? `BIST: ${state.ipo.ticker} · ${state.ipo.currentPriceTry.toFixed(2)} ₺`
-                  : `${t('Halka Arz', 'IPO Readiness')} (%${ipoMetrics.readinessPct})`}
-              </button>
-              <button
-                type="button"
-                onClick={() => setSubTab('banking')}
-                className="gold-gradient text-[#0B0E11] font-extrabold text-xs px-4 py-2.5 rounded-xl flex items-center gap-2 cursor-pointer shadow-md hover:brightness-105"
-              >
-                <Landmark className="w-4 h-4" />
-                {t('Kurumsal Banka', 'Corporate Bank')}
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{t('3D Finans Şehri', '3D Metropolis')}</span>
               </button>
             </div>
           </div>
 
-          {/* Executive Financial Health & Cashflow Waterfall Bar */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 rounded-xl bg-black/35 border border-white/10 p-3.5">
-            <div className="lg:col-span-6 space-y-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-slate-300">
-                  {t('Günlük Gelir / Gider Nakit Dengesi', 'Daily Revenue vs Expense Cashflow')}
+          {/* 4 Interactive Clickable Executive KPI Action Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 font-mono tabular-nums">
+            <button
+              type="button"
+              onClick={() => setSubTab('companies')}
+              className="group rounded-xl bg-[#090D16]/85 hover:bg-[#0F1727] border border-white/[0.08] hover:border-[#FCD535]/45 p-3.5 text-left transition-all cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-sans text-[11px] font-semibold text-[#8D98A9]">
+                  {t('Holding Değeri', 'Holding Valuation')}
                 </span>
-                <span className="font-mono font-bold text-[#0ECB81] tabular-nums">
-                  {t('Kâr Marjı', 'Margin')}: %{profitMarginPct}
-                </span>
+                <Building2 className="w-3.5 h-3.5 text-[#FCD535] group-hover:scale-110 transition-transform" />
               </div>
-              <div className="h-2.5 w-full rounded-full bg-white/10 overflow-hidden flex">
-                <div
-                  className="h-full bg-gradient-to-r from-[#0ECB81] to-emerald-400 transition-all duration-500"
-                  style={{
-                    width: `${
-                      earningsBreakdown.dailyTotalRevenueTry + earningsBreakdown.dailyTotalExpenseTry > 0
-                        ? Math.round(
-                            (earningsBreakdown.dailyTotalRevenueTry /
-                              (earningsBreakdown.dailyTotalRevenueTry +
-                                earningsBreakdown.dailyTotalExpenseTry)) *
-                              100
-                          )
-                        : 100
-                    }%`,
-                  }}
-                />
-                <div
-                  className="h-full bg-[#F6465D]/85 transition-all duration-500"
-                  style={{
-                    width: `${
-                      earningsBreakdown.dailyTotalRevenueTry + earningsBreakdown.dailyTotalExpenseTry > 0
-                        ? Math.round(
-                            (earningsBreakdown.dailyTotalExpenseTry /
-                              (earningsBreakdown.dailyTotalRevenueTry +
-                                earningsBreakdown.dailyTotalExpenseTry)) *
-                              100
-                          )
-                        : 0
-                    }%`,
-                  }}
-                />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                <span className="text-[#0ECB81]">
-                  {t('Gelir', 'Rev')}: +
-                  {formatMoney(earningsBreakdown.dailyTotalRevenueTry, state.currency, state.usdTryRate, true)}
-                </span>
-                <span className="text-[#F6465D]">
-                  {t('Gider', 'Exp')}: -
-                  {formatMoney(earningsBreakdown.dailyTotalExpenseTry, state.currency, state.usdTryRate, true)}
-                </span>
-              </div>
-            </div>
-
-            <div className="lg:col-span-6 grid grid-cols-3 gap-2 font-mono tabular-nums">
-              <div className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
-                <div className="font-sans text-[10px] text-slate-400">
-                  {t('Borç / Varlık', 'Debt / Asset')}
-                </div>
-                <div
-                  className={`text-sm font-extrabold mt-0.5 ${
-                    debtToAssetPct > 45 ? 'text-[#F6465D]' : debtToAssetPct > 20 ? 'text-[#FCD535]' : 'text-[#0ECB81]'
-                  }`}
-                >
-                  %{debtToAssetPct}
-                </div>
-              </div>
-              <div className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
-                <div className="font-sans text-[10px] text-slate-400">
-                  {t('Likidite Gücü', 'Cash Runway')}
-                </div>
-                <div className="text-sm font-extrabold text-[#38BDF8] mt-0.5">
-                  {liquidityRatio >= 99 ? '99+' : liquidityRatio.toFixed(1)} {t('Gün', 'd')}
-                </div>
-              </div>
-              <div className="rounded-lg bg-white/[0.04] border border-white/10 px-3 py-2">
-                <div className="font-sans text-[10px] text-slate-400">
-                  {t('Holding Notu', 'Rating')}
-                </div>
-                <div className="text-sm font-extrabold mt-0.5" style={{ color: gradeInfo.badgeColor }}>
-                  {gradeInfo.grade}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Holding Executive Hairline KPI Strip */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 pt-3 border-t border-white/10 font-mono tabular-nums">
-            <div>
-              <div className="font-sans text-[11px] text-slate-400">
-                {t('Holding Varlık Değeri', 'Holding Valuation')}
-              </div>
-              <div className="text-base sm:text-lg font-extrabold text-white mt-0.5">
+              <div className="text-base sm:text-lg font-extrabold text-white mt-1 truncate">
                 {formatMoney(empireValueTry, state.currency, state.usdTryRate, true)}
               </div>
-            </div>
-            <div>
-              <div className="font-sans text-[11px] text-slate-400">
-                {t('Günlük Net Nakit Akışı', 'Daily Net Cashflow')}
+              <div className="font-sans text-[10px] text-[#FCD535] font-semibold mt-0.5 flex items-center gap-1">
+                <span>{ownedCompaniesCount} {t('İştirak', 'Subsidiaries')}</span>
+                <ArrowRight className="w-2.5 h-2.5 opacity-70 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setZncView('ceo');
+                setSubTab('zncfinance');
+              }}
+              className="group rounded-xl bg-[#090D16]/85 hover:bg-[#0F1727] border border-white/[0.08] hover:border-[#0ECB81]/45 p-3.5 text-left transition-all cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-sans text-[11px] font-semibold text-[#8D98A9]">
+                  {t('Günlük Net Akış', 'Daily Net Cashflow')}
+                </span>
+                {earningsBreakdown.dailyNetCashflowTry >= 0 ? (
+                  <TrendingUp className="w-3.5 h-3.5 text-[#0ECB81]" />
+                ) : (
+                  <TrendingDown className="w-3.5 h-3.5 text-[#F6465D]" />
+                )}
               </div>
               <div
-                className={`text-base sm:text-lg font-extrabold mt-0.5 ${
+                className={`text-base sm:text-lg font-extrabold mt-1 truncate ${
                   earningsBreakdown.dailyNetCashflowTry >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'
                 }`}
               >
                 {earningsBreakdown.dailyNetCashflowTry >= 0 ? '+' : ''}
-                {formatMoney(
-                  earningsBreakdown.dailyNetCashflowTry,
-                  state.currency,
-                  state.usdTryRate,
-                  true
-                )}
-                /{t('gün', 'd')}
+                {formatMoney(earningsBreakdown.dailyNetCashflowTry, state.currency, state.usdTryRate, true)}
               </div>
-            </div>
-            <div>
-              <div className="font-sans text-[11px] text-slate-400">
-                {t('İştirak & Tesis', 'Subsidiaries & Rigs')}
+              <div className="font-sans text-[10px] text-[#0ECB81] font-semibold mt-0.5 flex items-center gap-1">
+                <span>{t('Sinerji', 'Synergy')} %{synergyScore}</span>
+                <ArrowRight className="w-2.5 h-2.5 opacity-70 group-hover:translate-x-0.5 transition-transform" />
               </div>
-              <div className="text-base sm:text-lg font-extrabold text-[#FCD535] mt-0.5">
-                {ownedCompaniesCount} {t('Şirket', 'Firms')} · {totalRigsCount} Rig
-              </div>
-            </div>
-            <div>
-              <div className="font-sans text-[11px] text-slate-400">
-                {t('Aktif Ekip & Departman', 'Team & Departments')}
-              </div>
-              <div className="text-base sm:text-lg font-extrabold text-[#38BDF8] mt-0.5">
-                {state.employees.length} {t('Ekip', 'Staff')} · {t('Sv.', 'Lv.')}{totalDeptLevels}/20
-              </div>
-            </div>
-            <div className="col-span-2 lg:col-span-1">
-              <div className="font-sans text-[11px] text-slate-400">
-                {t('Kredi Borcu / Boş Limit', 'Debt / Available Credit')}
-              </div>
-              <div className="text-base sm:text-lg font-extrabold text-white mt-0.5 flex items-baseline gap-1.5 flex-wrap">
-                <span className={totalLoanDebtTry > 0 ? 'text-[#F6465D]' : 'text-[#0ECB81]'}>
-                  {formatMoney(totalLoanDebtTry, state.currency, state.usdTryRate, true)}
-                </span>
-                <span className="text-[11px] text-slate-400 font-normal">
-                  / {formatMoney(availableCredit, state.currency, state.usdTryRate, true)}
-                </span>
-              </div>
-            </div>
-          </div>
+            </button>
 
-          {/* Visual Card-Banner-Button Holding Navigation Deck */}
-          <div className="pt-1">
-            <VisualBannerNav<HoldingSubTab>
-              activeId={subTab}
-              onSelect={setSubTab}
-              columnsClass="grid-cols-2 sm:grid-cols-3 lg:grid-cols-6"
-              items={
-                [
-                  {
-                    id: 'overview',
-                    titleTr: 'Yönetim Kurulu',
-                    titleEn: 'Boardroom',
-                    subtitleTr: 'Bilanço & Departmanlar',
-                    subtitleEn: 'Balance Sheet & Depts',
-                    badge: `Sv.${totalDeptLevels}/20`,
-                    image: APP_IMAGES.holdingTower,
-                    icon: Layers,
-                  },
-                  {
-                    id: 'meetings',
-                    titleTr: 'Toplantı & 120 Görev',
-                    titleEn: 'Meetings & Missions',
-                    subtitleTr: 'Zirve & Ekip Görevleri',
-                    subtitleEn: 'Summits & Team Ops',
-                    badge:
-                      readyCorporateMissions > 0
-                        ? `${readyCorporateMissions} ${t('HAZIR', 'READY')}`
-                        : '120+ Ops',
-                    image: APP_IMAGES.holdingBoardroom,
-                    icon: CalendarClock,
-                  },
-                  {
-                    id: 'operations',
-                    titleTr: 'Ekip & Oto-İK',
-                    titleEn: 'Team & Auto-HR',
-                    subtitleTr: 'Kadro, Prim & Mining',
-                    subtitleEn: 'Staff, Auto-HR & Mining',
-                    badge:
-                      unreadEmailsCount > 0
-                        ? `${unreadEmailsCount} Mail`
-                        : `${state.employees.length} ${t('Ekip', 'Staff')}`,
-                    image: APP_IMAGES.quantDesk,
-                    icon: Briefcase,
-                  },
-                  {
-                    id: 'ipo',
-                    titleTr:
-                      state.ipo.status === 'listed'
-                        ? `BIST: ${state.ipo.ticker}`
-                        : 'Halka Arz (IPO)',
-                    titleEn:
-                      state.ipo.status === 'listed'
-                        ? `BIST: ${state.ipo.ticker}`
-                        : 'IPO Launchpad',
-                    subtitleTr:
-                      state.ipo.status === 'listed'
-                        ? `${state.ipo.currentPriceTry.toFixed(2)} ₺`
-                        : 'BIST Gong Töreni',
-                    subtitleEn:
-                      state.ipo.status === 'listed'
-                        ? `${state.ipo.currentPriceTry.toFixed(2)} ₺`
-                        : 'Stock Exchange Listing',
-                    badge:
-                      state.ipo.status === 'listed'
-                        ? `${ipoMetrics.performanceSinceIpoPct >= 0 ? '+' : ''}%${ipoMetrics.performanceSinceIpoPct.toFixed(1)}`
-                        : `%${ipoMetrics.readinessPct}`,
-                    image: APP_IMAGES.ipoGong,
-                    icon: BellRing,
-                  },
-                  {
-                    id: 'banking',
-                    titleTr: 'Banka & Kredi',
-                    titleEn: 'Banking & Credit',
-                    subtitleTr: '4 Banka · Vadeli Kasa',
-                    subtitleEn: 'Corporate Loans & Vaults',
-                    badge:
-                      state.activeLoans.length > 0
-                        ? `${state.activeLoans.length} ${t('Kredi', 'Loans')}`
-                        : `${state.creditScore} Pts`,
-                    image: APP_IMAGES.bankVault,
-                    icon: Landmark,
-                  },
-                  {
-                    id: 'companies',
-                    titleTr: 'Şirket & Merkez',
-                    titleEn: 'Subsidiaries & HQ',
-                    subtitleTr: 'İştirakler & Ofisler',
-                    subtitleEn: 'Companies & HQ Tier',
-                    badge: `${ownedCompaniesCount} ${t('Şirket', 'Firms')}`,
-                    image: APP_IMAGES.industryComplex,
-                    icon: Building2,
-                  },
-                ] satisfies VisualBannerItem<HoldingSubTab>[]
-              }
-            />
+            <button
+              type="button"
+              onClick={() => setSubTab('operations')}
+              className="group rounded-xl bg-[#090D16]/85 hover:bg-[#0F1727] border border-white/[0.08] hover:border-[#38BDF8]/45 p-3.5 text-left transition-all cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-sans text-[11px] font-semibold text-[#8D98A9]">
+                  {t('Ekip & Altyapı', 'Team & Depts')}
+                </span>
+                <Briefcase className="w-3.5 h-3.5 text-[#38BDF8]" />
+              </div>
+              <div className="text-base sm:text-lg font-extrabold text-[#38BDF8] mt-1 truncate">
+                {state.employees.length} {t('Ekip', 'Staff')} · Sv.{totalDeptLevels}
+              </div>
+              <div className="font-sans text-[10px] text-[#38BDF8] font-semibold mt-0.5 flex items-center gap-1">
+                <span>{totalRigsCount} {t('Mining Rig', 'Mining Rigs')}</span>
+                <ArrowRight className="w-2.5 h-2.5 opacity-70 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSubTab('banking')}
+              className="group rounded-xl bg-[#090D16]/85 hover:bg-[#0F1727] border border-white/[0.08] hover:border-[#FCD535]/45 p-3.5 text-left transition-all cursor-pointer"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-sans text-[11px] font-semibold text-[#8D98A9]">
+                  {t('Kredi & Hazine', 'Credit & Treasury')}
+                </span>
+                <Landmark className="w-3.5 h-3.5 text-[#FCD535]" />
+              </div>
+              <div className="text-base sm:text-lg font-extrabold text-[#FCD535] mt-1 truncate">
+                {state.creditScore} / 999
+              </div>
+              <div className="font-sans text-[10px] text-[#B4C0D3] font-semibold mt-0.5 flex items-center gap-1">
+                <span>{t('Borç Oranı', 'Debt Ratio')} %{debtToAssetPct}</span>
+                <ArrowRight className="w-2.5 h-2.5 opacity-70 group-hover:translate-x-0.5 transition-transform" />
+              </div>
+            </button>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* TAB 1: HOLDING BOARDROOM — GAMIFIED IPO/SYNERGY, BOARDROOM DILEMMAS, DIRECTIVES, P&L & DEPARTMENTS */}
+      {/* 2. 8-Card Illustrated Visual Department Banner Grid */}
+      <section className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        {holdingBannerTabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                if (tab.id === 'zncfinance') setZncView('ceo');
+                setSubTab(tab.id);
+              }}
+              className={`banner-card-fx group relative h-[86px] sm:h-[94px] rounded-2xl overflow-hidden border text-left transition-all cursor-pointer ${
+                active
+                  ? 'border-[#FCD535] ring-1 ring-[#FCD535]/50 shadow-[0_10px_28px_rgba(252,213,53,0.16)]'
+                  : 'border-white/[0.08] hover:border-white/25'
+              }`}
+            >
+              <img
+                src={tab.image}
+                alt={t(tab.labelTr, tab.labelEn)}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:scale-105 transition-transform duration-500"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#06090F]/95 via-[#070B13]/72 to-[#070B13]/28" />
+
+              <div className="relative z-10 h-full p-3 flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span
+                    className="w-7 h-7 rounded-lg flex items-center justify-center backdrop-blur-sm border border-white/15"
+                    style={{
+                      backgroundColor: active ? tab.accent : 'rgba(9,13,22,0.78)',
+                      color: active ? '#07090D' : tab.accent,
+                    }}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  {tab.badge && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded-md font-mono text-[10px] font-extrabold tabular-nums ${
+                        active
+                          ? 'bg-[#FCD535] text-[#07090D]'
+                          : 'bg-[#070B13]/85 text-white border border-white/12'
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </div>
+
+                <div className="min-w-0">
+                  <div className="font-display font-extrabold text-xs sm:text-[13px] text-white truncate leading-tight">
+                    {t(tab.labelTr, tab.labelEn)}
+                  </div>
+                  <div className="text-[10px] text-[#B4C0D3] truncate mt-0.5">
+                    {t(tab.subTr, tab.subEn)}
+                  </div>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </section>
+
+      {/* TAB 0: 3D WEBGL FINANCIAL METROPOLIS & INTERACTIVE EMPIRE HQ BUILDER */}
+      {subTab === 'city3d' && (
+        <EmpireCity3DView engine={engine} onSelectHoldingTab={setSubTab} />
+      )}
+
+      {/* TAB 1: HOLDING BOARDROOM — INSTITUTIONAL CONSOLIDATED P&L, CASHFLOW ANALYTICS, IPO, DILEMMAS & DEPARTMENTS */}
       {subTab === 'overview' && (
         <div className="space-y-5">
-          {/* Gamified Holding Command Row: IPO Readiness + Synergy Dividend + Corporate Boardroom Dilemmas */}
+          {/* Institutional Consolidated P&L Statement & Recharts Cashflow Bar Analytics */}
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+            {/* Left 7 Cols: Recharts Divisional Revenue vs Expense Cashflow Chart */}
+            <div className="xl:col-span-7 rounded-2xl bg-[#0F141E] border border-white/[0.08] p-5 flex flex-col justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+                <div>
+                  <div className="text-[10.5px] font-mono font-bold uppercase text-[#F5D37A]">
+                    {t('KONSOLİDE FİNANSAL PERFORMANS', 'CONSOLIDATED DIVISIONAL CASHFLOW')}
+                  </div>
+                  <h2 className="font-display font-extrabold text-base sm:text-lg text-white mt-0.5">
+                    {t('İştirak & Birim Bazlı Günlük Gelir Dağılımı', 'Daily Revenue Breakdown by Holding Division')}
+                  </h2>
+                </div>
+                <div className="font-mono text-xs font-extrabold text-[#0ECB81] tabular-nums">
+                  {t('Yıllık Run-Rate', 'Annualized')}:{' '}
+                  {formatMoney(Math.max(0, earningsBreakdown.dailyTotalRevenueTry) * 365, state.currency, state.usdTryRate, true)}
+                </div>
+              </div>
+
+              <div className="h-52 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={revenueSlices.items.map((sl) => ({
+                      name: sl.label.split(' ')[0],
+                      fullName: sl.label,
+                      value: Math.round(sl.value),
+                      color: sl.color,
+                    }))}
+                    margin={{ top: 8, right: 8, left: -12, bottom: 0 }}
+                  >
+                    <XAxis dataKey="name" stroke="#7D8899" fontSize={11} tickLine={false} axisLine={false} />
+                    <YAxis
+                      stroke="#7D8899"
+                      fontSize={10}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(v: number) =>
+                        v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1000 ? `${Math.round(v / 1000)}K` : String(v)
+                      }
+                    />
+                    <RechartsTooltip
+                      cursor={{ fill: 'rgba(255,255,255,0.04)' }}
+                      contentStyle={{
+                        backgroundColor: '#0A0E16',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                      }}
+                      formatter={(val: unknown) => [
+                        formatMoney(Number(val) || 0, state.currency, state.usdTryRate, true),
+                        t('Günlük Gelir', 'Daily Revenue'),
+                      ]}
+                    />
+                    <Bar dataKey="value" radius={[6, 6, 0, 0]}>
+                      {revenueSlices.items.map((sl, idx) => (
+                        <Cell key={idx} fill={sl.color} />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            {/* Right 5 Cols: Authentic Corporate Income Statement (Gelir Tablosu / EBITDA) */}
+            <div className="xl:col-span-5 rounded-2xl bg-[#0F141E] border border-white/[0.08] p-5 flex flex-col justify-between gap-3">
+              <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.07]">
+                <h3 className="font-display font-bold text-sm sm:text-base text-white flex items-center gap-2">
+                  <FileSpreadsheet className="w-4 h-4 text-[#F5D37A]" />
+                  {t('Konsolide Gelir Tablosu (Günlük P&L)', 'Consolidated Daily P&L Statement')}
+                </h3>
+                <span className="font-mono text-[10px] font-bold text-[#0ECB81]">IFRS</span>
+              </div>
+
+              <div className="space-y-2 text-xs font-mono tabular-nums">
+                <div className="flex items-center justify-between py-1.5 border-b border-white/[0.05]">
+                  <span className="font-sans text-[#CBD5E1]">{t('ZncFinance Borsa Komisyonları', 'ZncFinance Brokerage Fees')}</span>
+                  <span className="font-bold text-[#F5D37A]">
+                    +{formatMoney(earningsBreakdown.zncFinanceDailyTry ?? 0, state.currency, state.usdTryRate, true)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-white/[0.05]">
+                  <span className="font-sans text-[#CBD5E1]">{t('İştirak Şirket & Sanayi Geliri', 'Subsidiaries & Industry')}</span>
+                  <span className="font-bold text-[#0ECB81]">
+                    +{formatMoney(earningsBreakdown.companiesDailyTry, state.currency, state.usdTryRate, true)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-white/[0.05]">
+                  <span className="font-sans text-[#CBD5E1]">{t('Mining, Mevduat & Danışmanlık', 'Mining, Vaults & Advisory')}</span>
+                  <span className="font-bold text-[#38BDF8]">
+                    +{formatMoney(
+                      earningsBreakdown.miningDailyNetTry +
+                        earningsBreakdown.vaultDailyYieldTry +
+                        earningsBreakdown.consultingDailyTry,
+                      state.currency,
+                      state.usdTryRate,
+                      true
+                    )}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-white/[0.05]">
+                  <span className="font-sans text-[#CBD5E1]">{t('Faaliyet Giderleri & Kredi Taksiti', 'OpEx, Payroll & Debt Service')}</span>
+                  <span className="font-bold text-[#F6465D]">
+                    -{formatMoney(earningsBreakdown.dailyTotalExpenseTry, state.currency, state.usdTryRate, true)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-2">
+                  <span className="font-sans font-extrabold text-white text-sm">
+                    {t('NET GÜNLÜK FAVÖK (EBITDA)', 'NET DAILY EBITDA')}
+                  </span>
+                  <span
+                    className={`font-extrabold text-base ${
+                      earningsBreakdown.dailyNetCashflowTry >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'
+                    }`}
+                  >
+                    {earningsBreakdown.dailyNetCashflowTry >= 0 ? '+' : ''}
+                    {formatMoney(earningsBreakdown.dailyNetCashflowTry, state.currency, state.usdTryRate, true)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/[0.07] font-mono text-[11px] tabular-nums">
+                <div className="rounded-lg bg-[#0A0E16] border border-white/[0.06] px-2.5 py-2">
+                  <div className="font-sans text-[9.5px] text-[#7D8899]">{t('FAVÖK Marjı', 'EBITDA %')}</div>
+                  <div className="font-extrabold text-[#0ECB81]">%{profitMarginPct}</div>
+                </div>
+                <div className="rounded-lg bg-[#0A0E16] border border-white/[0.06] px-2.5 py-2">
+                  <div className="font-sans text-[9.5px] text-[#7D8899]">{t('Borç / Aktif', 'Debt/Asset')}</div>
+                  <div className="font-extrabold text-[#F5D37A]">%{debtToAssetPct}</div>
+                </div>
+                <div className="rounded-lg bg-[#0A0E16] border border-white/[0.06] px-2.5 py-2">
+                  <div className="font-sans text-[9.5px] text-[#7D8899]">{t('Toplam Rig', 'Mining Rigs')}</div>
+                  <div className="font-extrabold text-[#38BDF8]">{totalRigsCount}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Gamified Holding Command Row: Illustrated IPO Banner Card + Illustrated M&A Boardroom Card */}
           {(() => {
-            const ipoTargetTry = 100_000_000;
-            const ipoProgressPct = Math.min(100, Math.round((netWorthTry / ipoTargetTry) * 100));
-            const synergyScore = Math.min(
-              100,
-              Math.round(
-                ownedCompaniesCount * 6 +
-                  totalDeptLevels * 2.5 +
-                  state.officeLevel * 7 +
-                  state.employees.length * 4
-              )
-            );
-            const dailyDividendBonusTry = Math.max(
-              75_000,
-              Math.round(
-                (empireValueTry * 0.008 + Math.max(0, earningsBreakdown.dailyNetCashflowTry) * 0.35) *
-                  (1 + synergyScore / 100)
-              )
-            );
-            const canClaimDividend = dividendClaimedDay < state.day;
             const openDilemmas = HOLDING_BOARD_DILEMMAS.filter(
               (d) => !state.resolvedEventIds.includes(d.id)
             );
@@ -754,179 +958,207 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
 
             return (
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-                {/* Left 6 Cols: Holding IPO Readiness, Synergy Score & Active Dividend Harvest */}
-                <div className="xl:col-span-6 bg-[#181A20] border border-[#FCD535]/35 rounded-2xl p-5 flex flex-col justify-between gap-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="text-[11px] font-bold text-[#FCD535] uppercase tracking-wider flex items-center gap-1.5">
-                        <Rocket className="w-3.5 h-3.5" />
-                        Halka Arz (IPO) & Holding Sinerji Motoru
+                {/* Left 6 Cols: Illustrated IPO Readiness & Synergy Engine */}
+                <div className="xl:col-span-6 rounded-2xl bg-[#0C111B] border border-[#FCD535]/30 overflow-hidden flex flex-col justify-between shadow-[0_14px_36px_rgba(0,0,0,0.38)]">
+                  <div className="relative h-28 overflow-hidden border-b border-white/[0.07]">
+                    <img
+                      src={APP_IMAGES.ipoGong}
+                      alt="BIST Halka Arz Gong Töreni"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover opacity-55"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0C111B] via-[#0C111B]/60 to-transparent" />
+                    <div className="relative z-10 h-full p-4 flex items-end justify-between gap-3">
+                      <div>
+                        <div className="text-[10.5px] font-bold text-[#FCD535] uppercase tracking-wider flex items-center gap-1.5">
+                          <Rocket className="w-3.5 h-3.5" />
+                          Halka Arz (IPO) & Sinerji Motoru
+                        </div>
+                        <h2 className="font-display font-extrabold text-base sm:text-lg text-white mt-0.5">
+                          BIST Yıldız Pazar Hazırlığı
+                        </h2>
                       </div>
-                      <h2 className="font-display font-bold text-base sm:text-lg text-white mt-0.5">
-                        BIST Yıldız Pazar Halka Arz Hazırlığı
-                      </h2>
-                    </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-[#0ECB81]/15 border border-[#0ECB81]/40 font-mono text-xs font-bold text-[#0ECB81] tabular-nums">
-                      Sinerji: %{synergyScore}
-                    </span>
-                  </div>
-
-                  {/* IPO Valuation Progress */}
-                  <div className="p-3.5 rounded-xl bg-[#0B0E11] border border-[#2B3139] space-y-2">
-                    <div className="flex items-center justify-between text-xs font-mono tabular-nums">
-                      <span className="font-sans text-[#B7BDC6] font-semibold">
-                        Halka Arz Değerleme Eşiği (100M ₺)
-                      </span>
-                      <span className="font-bold text-[#FCD535]">%{ipoProgressPct}</span>
-                    </div>
-                    <div className="h-2.5 rounded-full bg-[#181A20] overflow-hidden border border-[#2B3139]">
-                      <div
-                        className="h-full gold-gradient rounded-full transition-all duration-300"
-                        style={{ width: `${Math.max(4, ipoProgressPct)}%` }}
-                      />
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-mono tabular-nums text-[#848E9C]">
-                      <span>İştirak: {ownedCompaniesCount}</span>
-                      <span>Departman: {totalDeptLevels}/20</span>
-                      <span>Kredi: {state.creditScore}</span>
+                      <button
+                        type="button"
+                        onClick={() => setSubTab('ipo')}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#FCD535]/15 hover:bg-[#FCD535]/25 border border-[#FCD535]/40 font-mono text-xs font-extrabold text-[#FCD535] tabular-nums cursor-pointer transition-colors shrink-0"
+                      >
+                        Sinerji %{synergyScore} →
+                      </button>
                     </div>
                   </div>
 
-                  {/* Active Daily Holding Dividend / Synergy Bonus Collector */}
-                  <div className="p-3.5 rounded-xl bg-[#0B0E11] border border-[#2B3139] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                        <Coins className="w-4 h-4 text-[#FCD535]" />
-                        Gün {state.day} Holding Temettü & Sinerji Primi
+                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4">
+                    {/* Visual Valuation Gauge */}
+                    <div className="p-3.5 rounded-xl bg-[#080C14] border border-white/[0.07] space-y-2.5">
+                      <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                        <span className="font-sans text-[#CBD5E1] font-semibold">
+                          Halka Arz Eşiği (100M ₺)
+                        </span>
+                        <span className="font-extrabold text-[#FCD535]">%{ipoProgressPct}</span>
                       </div>
-                      <div className="text-[11px] text-[#848E9C]">
-                        Sinerji çarpanı (%{synergyScore}) ile hesaplanan günlük yönetim kurulu primi:
-                        <strong className="ml-1 font-mono text-[#0ECB81] tabular-nums">
-                          +{formatMoney(dailyDividendBonusTry, state.currency, state.usdTryRate, true)}
-                        </strong>
+                      <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
+                        <div
+                          className="h-full gold-gradient rounded-full transition-all duration-500"
+                          style={{ width: `${Math.max(4, ipoProgressPct)}%` }}
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 pt-1 font-mono text-[11px] tabular-nums">
+                        <div className="rounded-lg bg-[#0C111B] border border-white/[0.06] px-2.5 py-1.5 text-center">
+                          <div className="font-sans text-[9.5px] text-[#7D8899]">İştirak</div>
+                          <div className="font-extrabold text-white">{ownedCompaniesCount}</div>
+                        </div>
+                        <div className="rounded-lg bg-[#0C111B] border border-white/[0.06] px-2.5 py-1.5 text-center">
+                          <div className="font-sans text-[9.5px] text-[#7D8899]">Departman</div>
+                          <div className="font-extrabold text-[#38BDF8]">{totalDeptLevels}/20</div>
+                        </div>
+                        <div className="rounded-lg bg-[#0C111B] border border-white/[0.06] px-2.5 py-1.5 text-center">
+                          <div className="font-sans text-[9.5px] text-[#7D8899]">Kredi Notu</div>
+                          <div className="font-extrabold text-[#0ECB81]">{state.creditScore}</div>
+                        </div>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={!canClaimDividend}
-                      onClick={() => {
-                        setDividendClaimedDay(state.day);
-                        resolveCeoEvent({
-                          eventId: `hold_div_day_${state.day}`,
-                          choiceLabel: 'Temettü Tahsilatı',
-                          cashDeltaTry: dailyDividendBonusTry,
-                          xpDelta: 120 + synergyScore,
-                          creditDelta: 4,
-                          won: true,
-                          note: `Gün ${state.day} Holding temettü ve sinerji primi kasaya aktarıldı`,
-                        });
-                      }}
-                      className={`px-4 py-2.5 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
-                        canClaimDividend
-                          ? 'gold-gradient text-[#0B0E11]'
-                          : 'bg-[#1E2329] text-[#848E9C] cursor-not-allowed'
-                      }`}
-                    >
-                      <Award className="w-4 h-4" />
-                      {canClaimDividend ? 'Temettü Tahsil Et' : `Gün ${state.day} Tahsil Edildi ✓`}
-                    </button>
+                    {/* Interactive Daily Synergy Dividend Bar */}
+                    <div className="p-3.5 rounded-xl bg-[#080C14] border border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-9 h-9 rounded-xl bg-[#FCD535]/15 text-[#FCD535] flex items-center justify-center shrink-0">
+                          <Coins className="w-4 h-4" />
+                        </span>
+                        <div>
+                          <div className="text-xs font-extrabold text-white">
+                            Gün {state.day} Sinerji Temettüsü
+                          </div>
+                          <div className="font-mono text-xs font-extrabold text-[#0ECB81] tabular-nums">
+                            +{formatMoney(dailyDividendBonusTry, state.currency, state.usdTryRate, true)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!canClaimDividend}
+                        onClick={handleClaimDividend}
+                        className={`px-4 py-2.5 rounded-xl font-extrabold text-xs flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-all ${
+                          canClaimDividend
+                            ? 'gold-gradient text-[#07090D] shadow-md shadow-[#FCD535]/15'
+                            : 'bg-white/[0.05] text-[#7D8899] cursor-not-allowed'
+                        }`}
+                      >
+                        <Award className="w-4 h-4" />
+                        {canClaimDividend ? 'Temettü Tahsil Et' : `Gün ${state.day} Alındı ✓`}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {/* Right 6 Cols: Interactive Corporate Boardroom Decision & M&A Desk */}
-                <div className="xl:col-span-6 bg-[#181A20] border border-[#38BDF8]/35 rounded-2xl p-5 flex flex-col justify-between gap-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="text-[11px] font-bold text-[#38BDF8] uppercase tracking-wider flex items-center gap-1.5">
-                        <Gavel className="w-3.5 h-3.5" />
-                        Yönetim Kurulu Karar Masası (M&A & Teşvik)
+                {/* Right 6 Cols: Illustrated M&A & Corporate Boardroom Decision Desk */}
+                <div className="xl:col-span-6 rounded-2xl bg-[#0C111B] border border-[#38BDF8]/30 overflow-hidden flex flex-col justify-between shadow-[0_14px_36px_rgba(0,0,0,0.38)]">
+                  <div className="relative h-28 overflow-hidden border-b border-white/[0.07]">
+                    <img
+                      src={APP_IMAGES.holdingBoardroom}
+                      alt="Yönetim Kurulu Karar Masası"
+                      referrerPolicy="no-referrer"
+                      className="absolute inset-0 w-full h-full object-cover opacity-55"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0C111B] via-[#0C111B]/60 to-transparent" />
+                    <div className="relative z-10 h-full p-4 flex items-end justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-[10.5px] font-bold text-[#38BDF8] uppercase tracking-wider flex items-center gap-1.5">
+                          <Gavel className="w-3.5 h-3.5" />
+                          Yönetim Kurulu M&A Karar Masası
+                        </div>
+                        <h2 className="font-display font-extrabold text-base sm:text-lg text-white mt-0.5 truncate">
+                          {activeDilemma
+                            ? activeDilemma.title
+                            : 'Tüm Stratejik Dosyalar Onaylandı ✓'}
+                        </h2>
                       </div>
-                      <h2 className="font-display font-bold text-base sm:text-lg text-white mt-0.5">
-                        {activeDilemma
-                          ? activeDilemma.title
-                          : 'Tüm Stratejik Dosyalar Onaylandı ✓'}
-                      </h2>
+                      <span className="px-2.5 py-1 rounded-lg bg-[#080C14]/90 border border-white/15 font-mono text-[11px] font-extrabold text-[#FCD535] tabular-nums shrink-0">
+                        {HOLDING_BOARD_DILEMMAS.length - openDilemmas.length}/
+                        {HOLDING_BOARD_DILEMMAS.length}
+                      </span>
                     </div>
-                    <span className="px-2 py-1 rounded-lg bg-[#0B0E11] border border-[#2B3139] font-mono text-[11px] font-bold text-[#FCD535] tabular-nums shrink-0">
-                      {HOLDING_BOARD_DILEMMAS.length - openDilemmas.length}/
-                      {HOLDING_BOARD_DILEMMAS.length} Dosya
-                    </span>
                   </div>
 
-                  {activeDilemma ? (
-                    <>
-                      <div className="p-3.5 rounded-xl bg-[#0B0E11] border border-[#2B3139] space-y-1.5">
-                        <span className="inline-block px-2 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8] text-[10px] font-bold">
-                          {activeDilemma.tag}
-                        </span>
-                        <p className="text-xs text-[#EAECEF] leading-relaxed">
-                          {activeDilemma.scenario}
-                        </p>
-                      </div>
+                  <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5">
+                    {activeDilemma ? (
+                      <>
+                        <div className="p-3 rounded-xl bg-[#080C14] border border-white/[0.07] space-y-1.5">
+                          <span className="inline-block px-2 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8] text-[10px] font-extrabold uppercase">
+                            {activeDilemma.tag}
+                          </span>
+                          <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                            {activeDilemma.scenario}
+                          </p>
+                        </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {activeDilemma.options.map((opt) => (
-                          <button
-                            key={opt.label}
-                            type="button"
-                            onClick={() =>
-                              resolveCeoEvent({
-                                eventId: activeDilemma.id,
-                                choiceLabel: opt.label,
-                                cashDeltaTry: opt.cashDeltaTry,
-                                xpDelta: opt.xpDelta,
-                                creditDelta: opt.creditDelta,
-                                won: opt.won,
-                                note: opt.outcomeNote,
-                              })
-                            }
-                            className="p-3 rounded-xl bg-[#0B0E11] border border-[#2B3139] hover:border-[#FCD535] hover:bg-[#1E2329] text-left transition-all cursor-pointer space-y-1"
-                          >
-                            <div className="text-xs font-bold text-white leading-snug">
-                              {opt.label}
-                            </div>
-                            <div className="text-[10px] font-mono text-[#0ECB81] tabular-nums">
-                              +{opt.xpDelta} XP · +{opt.creditDelta} Kredi Notu
-                            </div>
-                          </button>
-                        ))}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {activeDilemma.options.map((opt) => (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() =>
+                                resolveCeoEvent({
+                                  eventId: activeDilemma.id,
+                                  choiceLabel: opt.label,
+                                  cashDeltaTry: opt.cashDeltaTry,
+                                  xpDelta: opt.xpDelta,
+                                  creditDelta: opt.creditDelta,
+                                  won: opt.won,
+                                  note: opt.outcomeNote,
+                                })
+                              }
+                              className="group p-3.5 rounded-xl bg-[#080C14] border border-white/[0.09] hover:border-[#FCD535] hover:bg-[#11192B] text-left transition-all cursor-pointer flex flex-col justify-between gap-2"
+                            >
+                              <div className="text-xs font-extrabold text-white group-hover:text-[#FCD535] transition-colors leading-snug">
+                                {opt.label}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] font-bold tabular-nums">
+                                <span className="px-1.5 py-0.5 rounded bg-[#0ECB81]/15 text-[#0ECB81]">
+                                  +{opt.xpDelta} XP
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-[#38BDF8]/15 text-[#38BDF8]">
+                                  +{opt.creditDelta} Kredi
+                                </span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="p-4 rounded-xl bg-[#080C14] border border-[#0ECB81]/35 flex flex-col justify-between gap-3 h-full">
+                        <div className="flex items-center gap-2 text-xs font-extrabold text-[#0ECB81]">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span>Yönetim Kurulu Ajandası Tamamlandı</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSubTab('meetings')}
+                          className="w-full py-2.5 rounded-xl bg-[#121B2E] hover:bg-[#192640] border border-white/10 text-xs font-bold text-[#FCD535] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <span>Toplantı & Görev Masasına Geç</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    </>
-                  ) : (
-                    <div className="p-4 rounded-xl bg-[#0B0E11] border border-[#0ECB81]/40 space-y-2">
-                      <div className="text-xs font-bold text-[#0ECB81] flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Yönetim Kurulu Ajandası Tamamlandı
-                      </div>
-                      <p className="text-xs text-[#B7BDC6] leading-relaxed">
-                        Holdingin tüm stratejik M&A, yeşil enerji teşviki, ihracat ihalesi ve AAA
-                        denetim dosyaları onaylandı. Departmanları yükselterek ve yeni iştirakler
-                        kurarak halka arz değerlemeni büyütmeye devam et.
-                      </p>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
               </div>
             );
           })()}
 
-          {/* Row 1: Boardroom Directives + Financial Health Ratios */}
+          {/* Row 1: Interactive Boardroom Policy Selector + Revenue Donut */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
-            {/* Left 7 Cols: Executive Boardroom Strategy Selector */}
-            <div className="xl:col-span-7 bg-[#181A20] border border-[#2B3139] rounded-2xl p-5 flex flex-col justify-between gap-4">
+            {/* Left 7 Cols: Tactile Executive Strategy Policy Cards */}
+            <div className="xl:col-span-7 bg-[#0C111B] border border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between gap-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display font-bold text-base text-white flex items-center gap-2">
-                    <Scale className="w-4 h-4 text-[#FCD535]" />
-                    Yönetim Kurulu Strateji Direktifi
-                  </h2>
-                  <p className="text-xs text-[#848E9C]">
-                    Holdinginin sermaye tahsis politikasını belirle ve bilanço sağlığını izle
-                  </p>
-                </div>
-                <span className="text-[11px] font-mono text-[#0ECB81] bg-[#0ECB81]/10 border border-[#0ECB81]/30 px-2.5 py-1 rounded-lg">
-                  Aktif Politika: {activeDirectiveObj.title}
+                <h2 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                  <Scale className="w-4 h-4 text-[#FCD535]" />
+                  Yönetim Kurulu Sermaye Politikası
+                </h2>
+                <span className="text-[11px] font-mono font-bold text-[#0ECB81] bg-[#0ECB81]/10 border border-[#0ECB81]/30 px-2.5 py-1 rounded-lg">
+                  {activeDirectiveObj.title}
                 </span>
               </div>
 
@@ -938,38 +1170,50 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
                       key={pol.id}
                       type="button"
                       onClick={() => setDirective(pol.id)}
-                      className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer space-y-1.5 ${
+                      className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 ${
                         selected
-                          ? 'bg-[#0B0E11] border-[#FCD535] shadow-md'
-                          : 'bg-[#0B0E11]/60 border-[#2B3139] hover:border-[#474D57]'
+                          ? 'bg-[#11192B] border-[#FCD535] shadow-[0_8px_24px_rgba(252,213,53,0.12)]'
+                          : 'bg-[#080C14] border-white/[0.07] hover:border-white/25'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-extrabold text-white">{pol.title}</span>
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: pol.accent }}
-                        />
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-xs font-extrabold text-white">{pol.title}</span>
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: pol.accent }}
+                          />
+                        </div>
+                        <div className="text-[10.5px] font-bold" style={{ color: pol.accent }}>
+                          {pol.tag}
+                        </div>
                       </div>
-                      <div className="text-[10px] font-semibold" style={{ color: pol.accent }}>
-                        {pol.tag}
-                      </div>
-                      <p className="text-[11px] text-[#848E9C] leading-snug">{pol.desc}</p>
-                      <div className="text-[10px] font-mono text-[#B7BDC6] pt-1 border-t border-[#2B3139]/60">
-                        Hedef: {pol.targetDebtRatio}
+                      <div className="space-y-1.5">
+                        <div className="h-1 w-full rounded-full bg-white/[0.07] overflow-hidden">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: pol.id === 'growth' ? '85%' : pol.id === 'balanced' ? '55%' : '25%',
+                              backgroundColor: pol.accent,
+                            }}
+                          />
+                        </div>
+                        <div className="text-[10px] font-mono text-[#9AA6B8]">
+                          Hedef: {pol.targetDebtRatio}
+                        </div>
                       </div>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[#0B0E11] border border-[#2B3139] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <span className="text-[#EAECEF] leading-relaxed">{activeDirectiveObj.focus}</span>
+              <div className="p-3 rounded-xl bg-[#080C14] border border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                <span className="text-[#CBD5E1]">{activeDirectiveObj.focus}</span>
                 {nextOffice && (
                   <button
                     type="button"
                     onClick={() => setSubTab('companies')}
-                    className="shrink-0 px-3 py-1.5 rounded-lg bg-[#1E2329] border border-[#FCD535]/40 text-[#FCD535] font-bold text-[11px] hover:bg-[#2B3139] cursor-pointer"
+                    className="shrink-0 px-3 py-1.5 rounded-lg gold-gradient text-[#07090D] font-extrabold text-[11px] cursor-pointer hover:brightness-105"
                   >
                     Sonraki Merkez: {nextOffice.name}
                   </button>
@@ -978,7 +1222,7 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
             </div>
 
             {/* Right 5 Cols: SVG Daily Revenue Donut Chart + Treasury Health */}
-            <div className="xl:col-span-5 bg-[#181A20] border border-[#2B3139] rounded-2xl p-5 flex flex-col justify-between gap-4">
+            <div className="xl:col-span-5 bg-[#0C111B] border border-white/[0.08] rounded-2xl p-5 flex flex-col justify-between gap-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="font-display font-bold text-base text-white flex items-center gap-2">
@@ -1094,7 +1338,7 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
           {/* Row 2: Itemized Holding Daily P&L Ledger + Bank Financing Card */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* Left 7 Cols: Itemized Holding P&L Statement */}
-            <div className="xl:col-span-7 bg-[#181A20] border border-[#2B3139] rounded-2xl p-5 space-y-4">
+            <div className="xl:col-span-7 bg-[#0C111B] border border-white/[0.08] rounded-2xl p-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="font-display font-bold text-base text-white flex items-center gap-2">
@@ -1123,14 +1367,25 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
                 </span>
               </div>
 
-              <div className="divide-y divide-[#2B3139]/70 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 {[
                   {
-                    label: 'Şirket & İştirak Pasif Geliri',
+                    label: 'ZncFinance Borsa A.Ş.',
+                    sub: state.zncFinance?.established
+                      ? `${state.zncFinance.activeTraders.toLocaleString('tr-TR')} yatırımcı · Lisans ${state.zncFinance.licenseTier}`
+                      : 'Henüz kurulmadı — tıkla ve kur',
+                    value: earningsBreakdown.zncFinanceDailyTry ?? 0,
+                    actionLabel: 'Yönet',
+                    onAction: () => setSubTab('zncfinance'),
+                    icon: Coins,
+                  },
+                  {
+                    label: 'Şirket & İştirak Geliri',
                     sub: `${ownedCompaniesCount} aktif şirket seviyesi`,
                     value: earningsBreakdown.companiesDailyTry,
                     actionLabel: 'Şirket Al',
                     onAction: () => setSubTab('companies'),
+                    icon: Building2,
                   },
                   {
                     label: 'Mining Çiftliği Net Geliri',
@@ -1139,7 +1394,7 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
                       state.currency,
                       state.usdTryRate,
                       true
-                    )} · Elektrik -${formatMoney(
+                    )} · Güç -${formatMoney(
                       earningsBreakdown.miningDailyPowerTry,
                       state.currency,
                       state.usdTryRate,
@@ -1148,10 +1403,11 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
                     value: earningsBreakdown.miningDailyNetTry,
                     actionLabel: 'Mining',
                     onAction: () => setSubTab('operations'),
+                    icon: Cpu,
                   },
                   {
-                    label: 'Çalışan Trader Son Gün Kâr/Zararı',
-                    sub: `${state.employees.length} çalışan · Toplam kümülatif ${
+                    label: 'Çalışan Trader K/Z',
+                    sub: `${state.employees.length} çalışan · Kümülatif ${
                       earningsBreakdown.employeesTotalPnlTry >= 0 ? '+' : ''
                     }${formatMoney(
                       earningsBreakdown.employeesTotalPnlTry,
@@ -1160,78 +1416,85 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
                       true
                     )}`,
                     value: earningsBreakdown.employeesLastDailyPnlTry,
-                    actionLabel: 'Ekip Yönet',
+                    actionLabel: 'Ekip',
                     onAction: () => setSubTab('operations'),
+                    icon: Briefcase,
                   },
                   {
-                    label: 'Danışmanlık Portföy Yönetim Geliri',
+                    label: 'Danışmanlık Geliri',
                     sub: `${
                       state.consultingContracts.filter((c) => c.status === 'active').length
-                    } aktif müşteri sözleşmesi`,
+                    } aktif sözleşme`,
                     value: earningsBreakdown.consultingDailyTry,
                     actionLabel: 'Teklifler',
                     onAction: () => setSubTab('operations'),
+                    icon: Award,
                   },
                   {
-                    label: 'Vadeli Mevduat & Staking Getirisi',
+                    label: 'Vadeli Mevduat & Staking',
                     sub: `${state.vaultDeposits.length} aktif getiri kasası`,
                     value: earningsBreakdown.vaultDailyYieldTry,
                     actionLabel: 'Kasalar',
                     onAction: () => setSubTab('banking'),
+                    icon: Landmark,
                   },
                   {
-                    label: 'İhale, İnşaat & Lüks Varlık Geliri',
-                    sub: `${state.ownedProjects.length} proje · ${Object.values(state.ownedLuxury).reduce((s, n) => s + n, 0)} lüks varlık · Ofis Sv.${state.officeLevel}`,
+                    label: 'Projeler & Lüks Varlık',
+                    sub: `${state.ownedProjects.length} proje · Ofis Sv.${state.officeLevel}`,
                     value:
                       earningsBreakdown.luxuryAndClubsDailyTry +
                       earningsBreakdown.projectsDailyTry,
                     actionLabel: 'Varlıklar',
                     onAction: () => setSubTab('companies'),
+                    icon: Sparkles,
                   },
                   {
-                    label: 'Günlük Çalışan Maaş Gideri',
-                    sub: `${state.employees.length} maaşlı personel`,
-                    value: -earningsBreakdown.employeesDailySalaryTry,
-                    actionLabel: 'Kadro',
-                    onAction: () => setSubTab('operations'),
-                  },
-                  {
-                    label: 'Günlük Banka Kredi Taksitleri',
-                    sub: `${state.activeLoans.length} açık banka kredisi`,
-                    value: -earningsBreakdown.dailyLoanInstallmentTry,
-                    actionLabel: 'Krediler',
+                    label: 'Maaş & Banka Taksitleri',
+                    sub: `${state.employees.length} personel · ${state.activeLoans.length} kredi`,
+                    value: -(
+                      earningsBreakdown.employeesDailySalaryTry +
+                      earningsBreakdown.dailyLoanInstallmentTry
+                    ),
+                    actionLabel: 'Finans',
                     onAction: () => setSubTab('banking'),
+                    icon: Scale,
                   },
                 ].map((row) => {
                   const positive = row.value > 0;
                   const negative = row.value < 0;
+                  const RowIcon = row.icon;
                   return (
                     <div
                       key={row.label}
-                      className="py-2.5 flex items-center justify-between gap-3"
+                      className="rounded-xl bg-[#0D121C] border border-[#242D3E] hover:border-[#36445C] p-3.5 flex flex-col justify-between gap-2.5 transition"
                     >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-[#EAECEF] flex items-center gap-1.5">
-                          {positive ? (
-                            <TrendingUp className="w-3.5 h-3.5 text-[#0ECB81] shrink-0" />
-                          ) : negative ? (
-                            <TrendingDown className="w-3.5 h-3.5 text-[#F6465D] shrink-0" />
-                          ) : (
-                            <span className="w-3.5 h-3.5 inline-block shrink-0" />
-                          )}
-                          <span className="truncate">{row.label}</span>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              positive
+                                ? 'bg-emerald-500/15 text-[#0ECB81]'
+                                : negative
+                                  ? 'bg-rose-500/15 text-[#F6465D]'
+                                  : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            <RowIcon className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">{row.label}</div>
+                            <div className="text-[11px] text-slate-400 truncate">{row.sub}</div>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-[#848E9C] pl-5 truncate">{row.sub}</div>
                       </div>
-
-                      <div className="flex items-center gap-3 shrink-0">
+                      <div className="flex items-center justify-between pt-1.5 border-t border-white/[0.06]">
                         <span
-                          className={`font-mono font-bold tabular-nums ${
+                          className={`font-mono text-sm font-extrabold tabular-nums ${
                             positive
                               ? 'text-[#0ECB81]'
                               : negative
-                              ? 'text-[#F6465D]'
-                              : 'text-[#848E9C]'
+                                ? 'text-[#F6465D]'
+                                : 'text-slate-400'
                           }`}
                         >
                           {positive ? '+' : ''}
@@ -1240,7 +1503,7 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
                         <button
                           type="button"
                           onClick={row.onAction}
-                          className="px-2.5 py-1 rounded-lg bg-[#0B0E11] border border-[#2B3139] hover:border-[#FCD535] text-[11px] font-semibold text-[#B7BDC6] hover:text-[#FCD535] cursor-pointer transition-colors"
+                          className="px-2.5 py-1 rounded-lg bg-[#182030] hover:bg-[#222E45] border border-white/[0.08] text-[11px] font-bold text-[#FCD535] cursor-pointer transition"
                         >
                           {row.actionLabel}
                         </button>
@@ -1251,66 +1514,67 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
               </div>
             </div>
 
-            {/* Right 5 Cols: Quick Bank Financing & Strategic Corporate Roadmap */}
+            {/* Right 5 Cols: Illustrated Bank Financing & Strategic Corporate Roadmap */}
             <div className="xl:col-span-5 space-y-5">
-              <div className="bg-[#181A20] border border-[#2B3139] rounded-2xl p-5 space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="font-display font-bold text-base text-white flex items-center gap-2">
-                      <Landmark className="w-4 h-4 text-[#FCD535]" />
-                      Kurumsal Banka Finansmanı
-                    </h3>
-                    <p className="text-xs text-[#848E9C]">
-                      4 anlaşmalı bankadan anında işletme veya büyüme kredisi kullan
-                    </p>
-                  </div>
-                  <ShieldCheck className="w-5 h-5 text-[#0ECB81]" />
-                </div>
-
-                <div className="p-4 rounded-xl bg-[#0B0E11] border border-[#2B3139] space-y-2.5 font-mono tabular-nums">
-                  <div className="flex justify-between text-xs">
-                    <span className="font-sans text-[#848E9C]">Toplam Kredi Limiti</span>
-                    <span className="font-bold text-white">
-                      {formatMoney(maxLoanLimitTry, state.currency, state.usdTryRate, true)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="font-sans text-[#848E9C]">Kullanılabilir Kredi</span>
-                    <span className="font-bold text-[#0ECB81]">
-                      {formatMoney(availableCredit, state.currency, state.usdTryRate, true)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-xs">
-                    <span className="font-sans text-[#848E9C]">Mevcut Kredi Borcu</span>
-                    <span className="font-bold text-[#F6465D]">
-                      {formatMoney(totalLoanDebtTry, state.currency, state.usdTryRate, true)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-xs pt-2 border-t border-[#2B3139]/70">
-                    <span className="font-sans text-[#848E9C]">Kurumsal Kredi Notu</span>
-                    <span className="font-bold text-[#FCD535]">{state.creditScore} / 999</span>
+              <div className="bg-[#0C111B] border border-white/[0.08] rounded-2xl overflow-hidden">
+                <div className="relative h-24 overflow-hidden border-b border-white/[0.07]">
+                  <img
+                    src={APP_IMAGES.bankVault}
+                    alt="Kurumsal Banka Hazinesi"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-50"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0C111B] via-[#0C111B]/55 to-transparent" />
+                  <div className="relative z-10 h-full p-4 flex items-end justify-between">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase text-[#FCD535] tracking-wider">
+                        Kurumsal Hazine & Finansman
+                      </div>
+                      <h3 className="font-display font-extrabold text-base text-white flex items-center gap-1.5">
+                        <Landmark className="w-4 h-4 text-[#FCD535]" />
+                        Banka Kredi Hattı
+                      </h3>
+                    </div>
+                    <ShieldCheck className="w-5 h-5 text-[#0ECB81]" />
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setSubTab('banking')}
-                  className="w-full py-3 rounded-xl gold-gradient text-[#0B0E11] font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Landmark className="w-4 h-4" />
-                  Banka Kredisi Başvuru Masasını Aç
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                <div className="p-4 space-y-3.5">
+                  <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
+                    <div className="p-2.5 rounded-xl bg-[#080C14] border border-white/[0.07]">
+                      <div className="font-sans text-[10px] text-[#7D8899]">Kullanılabilir Limit</div>
+                      <div className="text-xs sm:text-sm font-extrabold text-[#0ECB81] mt-0.5">
+                        {formatMoney(availableCredit, state.currency, state.usdTryRate, true)}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-xl bg-[#080C14] border border-white/[0.07]">
+                      <div className="font-sans text-[10px] text-[#7D8899]">Mevcut Borç</div>
+                      <div className="text-xs sm:text-sm font-extrabold text-[#F6465D] mt-0.5">
+                        {formatMoney(totalLoanDebtTry, state.currency, state.usdTryRate, true)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('banking')}
+                    className="w-full py-2.5 rounded-xl gold-gradient text-[#07090D] font-extrabold text-xs flex items-center justify-center gap-2 cursor-pointer hover:brightness-105"
+                  >
+                    <Landmark className="w-4 h-4" />
+                    Banka & Kredi Masasını Aç
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               {/* Holding Strategic Milestones */}
-              <div className="bg-[#181A20] border border-[#2B3139] rounded-2xl p-5 space-y-3">
+              <div className="bg-[#0C111B] border border-white/[0.08] rounded-2xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display font-bold text-sm text-white flex items-center gap-2">
+                  <h3 className="font-display font-extrabold text-sm text-white flex items-center gap-2">
                     <Target className="w-4 h-4 text-[#38BDF8]" />
                     Holding Büyüme Yol Haritası
                   </h3>
-                  <span className="text-[11px] font-mono text-[#0ECB81]">
+                  <span className="text-[11px] font-mono font-bold text-[#0ECB81]">
                     {milestones.filter((m) => m.current >= m.target).length}/{milestones.length}
                   </span>
                 </div>
@@ -1365,99 +1629,106 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
             </div>
           </div>
 
-          {/* Row 3: 4 Upgradeable Holding Executive Departments */}
-          <div className="bg-[#181A20] border border-[#2B3139] rounded-2xl p-5 space-y-4">
+          {/* Row 3: 4 Illustrated Interactive Holding Executive Department Cards */}
+          <div className="bg-[#0C111B] border border-white/[0.08] rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display font-bold text-base text-white">
-                  Holding Departmanları & Kurumsal Yatırımlar
-                </h2>
-                <p className="text-xs text-[#848E9C]">
-                  Departman seviyelerini yükselterek banka faizlerini düşür, mining elektriğinden
-                  tasarruf et ve şirket/ekip kârlılığını kalıcı olarak artır.
-                </p>
-              </div>
-              <span className="text-xs font-mono text-[#FCD535]">
+              <h2 className="font-display font-extrabold text-base text-white flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#FCD535]" />
+                Holding Departmanları & Kurumsal Yükseltmeler
+              </h2>
+              <span className="px-2.5 py-1 rounded-lg bg-[#080C14] border border-white/[0.08] text-xs font-mono font-bold text-[#FCD535] tabular-nums">
                 Toplam Seviye: {totalDeptLevels} / 20
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
               {HOLDING_DEPARTMENTS.map((dept) => {
                 const Icon = DEPT_ICONS[dept.id];
                 const curLvl = state.holdingDepartments?.[dept.id] ?? 0;
                 const isMax = curLvl >= dept.maxLevel;
                 const upgradeCost = getDepartmentUpgradeCost(dept.baseCostTry, curLvl);
                 const canAfford = state.cashTry >= upgradeCost;
+                const deptArt =
+                  dept.id === 'treasury'
+                    ? APP_IMAGES.bankVault
+                    : dept.id === 'rd'
+                      ? APP_IMAGES.quantDesk
+                      : dept.id === 'energy'
+                        ? APP_IMAGES.companyEnergy
+                        : APP_IMAGES.hrTeamOffice;
 
                 return (
                   <div
                     key={dept.id}
-                    className="p-4 rounded-xl bg-[#0B0E11] border border-[#2B3139] flex flex-col justify-between gap-3.5"
+                    className="group rounded-2xl bg-[#080C14] border border-white/[0.08] hover:border-white/20 overflow-hidden flex flex-col justify-between transition-all"
                   >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div
-                          className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
-                          style={{
-                            backgroundColor: `${dept.accent}1A`,
-                            color: dept.accent,
-                          }}
-                        >
-                          <Icon className="w-5 h-5" />
+                    <div>
+                      <div className="relative h-24 overflow-hidden border-b border-white/[0.07]">
+                        <img
+                          src={deptArt}
+                          alt={dept.name}
+                          referrerPolicy="no-referrer"
+                          className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#080C14] via-[#080C14]/55 to-transparent" />
+                        <div className="relative z-10 h-full p-3 flex items-end justify-between">
+                          <span
+                            className="w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-sm border border-white/15"
+                            style={{ backgroundColor: `${dept.accent}24`, color: dept.accent }}
+                          >
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md bg-[#070B13]/85 border border-white/12 font-mono text-[11px] font-extrabold text-white tabular-nums">
+                            Sv. {curLvl}/{dept.maxLevel}
+                          </span>
                         </div>
-                        <span className="font-mono text-xs font-bold text-white tabular-nums">
-                          Sv. {curLvl} / {dept.maxLevel}
-                        </span>
                       </div>
 
-                      <div>
-                        <div className="font-display font-bold text-sm text-white">{dept.name}</div>
-                        <div className="text-[11px] text-[#848E9C]">{dept.subtitle}</div>
-                      </div>
+                      <div className="p-3.5 space-y-2.5">
+                        <div>
+                          <div className="font-display font-extrabold text-sm text-white">{dept.name}</div>
+                          <div className="text-[11px] font-semibold mt-0.5" style={{ color: dept.accent }}>
+                            {dept.effectPerLevelLabel}
+                          </div>
+                        </div>
 
-                      <p className="text-[11px] text-[#B7BDC6] leading-relaxed">
-                        {dept.description}
-                      </p>
-
-                      <div className="text-[11px] font-semibold" style={{ color: dept.accent }}>
-                        {dept.effectPerLevelLabel}
-                      </div>
-
-                      <div className="grid grid-cols-5 gap-1">
-                        {[0, 1, 2, 3, 4].map((seg) => (
-                          <div
-                            key={seg}
-                            className="h-1.5 rounded-full"
-                            style={{
-                              backgroundColor: seg < curLvl ? dept.accent : '#1E2329',
-                            }}
-                          />
-                        ))}
+                        <div className="grid grid-cols-5 gap-1">
+                          {[0, 1, 2, 3, 4].map((seg) => (
+                            <div
+                              key={seg}
+                              className="h-1.5 rounded-full transition-colors"
+                              style={{
+                                backgroundColor: seg < curLvl ? dept.accent : 'rgba(255,255,255,0.08)',
+                              }}
+                            />
+                          ))}
+                        </div>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      disabled={isMax || !canAfford}
-                      onClick={() => upgradeHoldingDepartment(dept.id)}
-                      className={`w-full py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer disabled:cursor-default ${
-                        isMax
-                          ? 'bg-[#0ECB81]/15 text-[#0ECB81] border border-[#0ECB81]/30'
-                          : canAfford
-                          ? 'gold-gradient text-[#0B0E11]'
-                          : 'bg-[#181A20] border border-[#2B3139] text-[#5E6673]'
-                      }`}
-                    >
-                      {isMax
-                        ? 'Maksimum Seviye'
-                        : `Yükselt · ${formatMoney(
-                            upgradeCost,
-                            state.currency,
-                            state.usdTryRate,
-                            true
-                          )}`}
-                    </button>
+                    <div className="px-3.5 pb-3.5">
+                      <button
+                        type="button"
+                        disabled={isMax || !canAfford}
+                        onClick={() => upgradeHoldingDepartment(dept.id)}
+                        className={`w-full py-2.5 rounded-xl text-xs font-extrabold transition-all cursor-pointer disabled:cursor-default ${
+                          isMax
+                            ? 'bg-[#0ECB81]/15 text-[#0ECB81] border border-[#0ECB81]/30'
+                            : canAfford
+                              ? 'gold-gradient text-[#07090D] hover:brightness-105'
+                              : 'bg-white/[0.04] border border-white/[0.08] text-[#6E7A8D]'
+                        }`}
+                      >
+                        {isMax
+                          ? 'Maksimum Seviye ✓'
+                          : `Yükselt · ${formatMoney(
+                              upgradeCost,
+                              state.currency,
+                              state.usdTryRate,
+                              true
+                            )}`}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1466,6 +1737,13 @@ export const HoldingHubView: React.FC<HoldingHubViewProps> = ({
         </div>
       )}
 
+      {subTab === 'zncfinance' && (
+        <ZncFinanceView
+          engine={engine}
+          initialView={zncView}
+          onNavigateHoldingTab={setSubTab}
+        />
+      )}
       {subTab === 'meetings' && (
         <HoldingBoardroomMissionsView engine={engine} onGoToTeam={() => setSubTab('operations')} />
       )}

@@ -47,6 +47,15 @@ const CITY_LABELS_EN: Record<string, string> = {
   Zürih: 'Zurich',
 };
 
+const CITY_SKYLINE_IMAGES: Record<GlobalCityAssetDef['city'], string> = {
+  İstanbul: APP_IMAGES.cityIstanbul,
+  Dubai: APP_IMAGES.cityDubai,
+  Londra: APP_IMAGES.cityLondon,
+  'New York': APP_IMAGES.cityNewYork,
+  Tokyo: APP_IMAGES.cityTokyo,
+  Zürih: APP_IMAGES.cityZurich,
+};
+
 const STAGE_ORDER = ['Seed', 'Series A', 'Series B', 'Unicorn IPO'] as const;
 
 export const TycoonGlobalExpansionView: React.FC<TycoonGlobalExpansionViewProps> = ({
@@ -105,10 +114,10 @@ export const TycoonGlobalExpansionView: React.FC<TycoonGlobalExpansionViewProps>
         {/* Global Cities Megaprojects Hero */}
         <div className="media-hero-dark relative rounded-2xl overflow-hidden border border-[#2B3139] min-h-[185px] flex flex-col justify-end p-5 sm:p-6">
           <img
-            src={APP_IMAGES.tycoonSkyline}
+            src={cityFilter === 'all' ? APP_IMAGES.cityIstanbul : CITY_SKYLINE_IMAGES[cityFilter]}
             alt={t('Küresel Şehirler Megaprojeleri', 'Global Cities Megaprojects')}
             referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover"
+            className="absolute inset-0 w-full h-full object-cover transition-all duration-500"
           />
           <div className="hero-scrim absolute inset-0 bg-gradient-to-r from-[#0B0E11]/95 via-[#0B0E11]/82 to-[#0B0E11]/45" />
 
@@ -214,7 +223,9 @@ export const TycoonGlobalExpansionView: React.FC<TycoonGlobalExpansionViewProps>
             const nextCost = getGlobalCityAssetCost(asset.baseCostTry, lvl);
             const canAfford = !isMax && state.cashTry >= nextCost;
             const imgSrc =
-              APP_IMAGES[asset.imageKey as keyof typeof APP_IMAGES] ?? APP_IMAGES.tycoonSkyline;
+              CITY_SKYLINE_IMAGES[asset.city] ??
+              APP_IMAGES[asset.imageKey as keyof typeof APP_IMAGES] ??
+              APP_IMAGES.tycoonSkyline;
             const currentDaily = asset.dailyYieldTry * lvl;
 
             return (

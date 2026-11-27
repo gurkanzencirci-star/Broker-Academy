@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AcademyHubView, AcademySubTab } from './components/AcademyHubView';
 import { AdminControlPanelView } from './components/AdminControlPanelView';
+import { BrokerageCommandView } from './components/BrokerageCommandView';
 import { DashboardView } from './components/DashboardView';
 import { GameArenaView, GameSubTab } from './components/GameArenaView';
 import { HoldingHubView } from './components/HoldingHubView';
@@ -11,11 +12,13 @@ import { SplashScreen } from './components/SplashScreen';
 import { TradeHubView } from './components/TradeHubView';
 import { WealthEnginesView } from './components/WealthEnginesView';
 import { useAppSettings } from './contexts/AppSettingsContext';
+import { useAuth } from './contexts/AuthContext';
 import { useGameEngine } from './hooks/useGameEngine';
 import { HoldingSubTab, NavSection, TradeSubTab } from './types';
 
 export default function App() {
   useAppSettings();
+  const { isMasterAdmin } = useAuth();
   const engine = useGameEngine();
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     try {
@@ -30,7 +33,7 @@ export default function App() {
   const [tradeTargetTab, setTradeTargetTab] = useState<TradeSubTab>('terminal');
   const [holdingTargetTab, setHoldingTargetTab] = useState<HoldingSubTab>('overview');
   const [academyTargetTab, setAcademyTargetTab] = useState<AcademySubTab>('learn');
-  const [gameTargetTab, setGameTargetTab] = useState<GameSubTab>('missions');
+  const [gameTargetTab, setGameTargetTab] = useState<GameSubTab>('rush');
 
   const handleNavigate = (
     section: NavSection,
@@ -42,6 +45,10 @@ export default function App() {
       gameTab?: GameSubTab;
     }
   ) => {
+    if (section === 'admin' && !isMasterAdmin) {
+      setActiveSection('dashboard');
+      return;
+    }
     if (opts?.symbol) {
       setTradeTargetSymbol(opts.symbol);
       setTradeSelectionNonce((n) => n + 1);
@@ -59,8 +66,15 @@ export default function App() {
       <SplashScreen
         binanceConnected={engine.binanceConnected}
         marketCount={engine.markets.length}
-        onFinish={(target) => {
+        markets={engine.markets}
+        currency={engine.state.currency}
+        usdTryRate={engine.state.usdTryRate}
+        onFinish={(target, targetSymbol) => {
           setShowSplash(false);
+          if (targetSymbol) {
+            handleNavigate('trade', { symbol: targetSymbol, tradeTab: 'terminal' });
+            return;
+          }
           if (target) {
             setActiveSection(target);
             if (target === 'trade') setTradeTargetTab('terminal');
@@ -75,6 +89,10 @@ export default function App() {
       engine={engine}
       activeSection={activeSection}
       onSelectSection={(sec) => {
+        if (sec === 'admin' && !isMasterAdmin) {
+          setActiveSection('dashboard');
+          return;
+        }
         setActiveSection(sec);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }}
@@ -94,6 +112,9 @@ export default function App() {
           initialTab={tradeTargetTab}
           onNavigate={handleNavigate}
         />
+      )}
+      {activeSection === 'brokerage' && (
+        <BrokerageCommandView engine={engine} onNavigate={handleNavigate} />
       )}
       {activeSection === 'holding' && (
         <HoldingHubView engine={engine} initialSubTab={holdingTargetTab} />

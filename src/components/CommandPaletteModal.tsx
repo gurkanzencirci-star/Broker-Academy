@@ -107,6 +107,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     () => [
       {
         label: t(
+          'Aracı Kurum Genel Merkezi (Genel Müdür, Ekip, Listeleme & Delist)',
+          'Brokerage Command HQ (GM, Directors, Listing & Delist Committee)'
+        ),
+        icon: Landmark,
+        run: () => onNavigate('brokerage'),
+      },
+      {
+        label: t(
           'Pro İşlem Terminali & TradingView Tüm Borsalar (125x)',
           'Pro Futures & Spot Terminal (125x Live)'
         ),

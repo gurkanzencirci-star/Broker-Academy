@@ -1,18 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Award,
+  BarChart3,
   Bell,
   BellOff,
   Building2,
   Check,
   CheckCircle2,
+  Compass,
+  Copy,
   Cpu,
   Crown,
   Database,
   Download,
   FileSpreadsheet,
+  Flame,
   Globe,
+  GraduationCap,
   KeyRound,
   Languages,
   LogIn,
@@ -22,12 +28,17 @@ import {
   Radio,
   RotateCcw,
   Save,
+  Share2,
   Shield,
   ShieldAlert,
   Sliders,
   Sparkles,
   Sun,
+  Target,
   Trash2,
+  TrendingDown,
+  TrendingUp,
+  Trophy,
   Upload,
   UserCheck,
   Volume2,
@@ -35,6 +46,15 @@ import {
   Wallet,
   Wifi,
 } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  Cell,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useAppSettings } from '../contexts/AppSettingsContext';
 import {
   ExperienceLevelOption,
@@ -49,6 +69,7 @@ import { exportTradesToCSV, formatMoney } from '../utils/formatters';
 import { AcademySubTab } from './AcademyHubView';
 import { TurkeyFlag, UkFlag } from './FlagIcons';
 import { GameSubTab } from './GameArenaView';
+import { PortfolioReportCardModal } from './PortfolioReportCardModal';
 import { HoldingCrest, RankEmblem } from './RankEmblem';
 
 interface ProfileViewProps {
@@ -65,7 +86,7 @@ interface ProfileViewProps {
   ) => void;
 }
 
-type ProfileTab = 'identity' | 'preferences' | 'backup' | 'security';
+type ProfileTab = 'analytics' | 'identity' | 'preferences' | 'backup' | 'security';
 
 const FAVORITE_MARKETS: FavoriteMarketOption[] = [
   'Kripto',
@@ -124,7 +145,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
   } = useAuth();
 
   const { isDark, toggleTheme, lang, setLang, t } = useAppSettings();
-  const [activeTab, setActiveTab] = useState<ProfileTab>('identity');
+  const [activeTab, setActiveTab] = useState<ProfileTab>('analytics');
+  const [copiedRef, setCopiedRef] = useState(false);
+  const [reportCardOpen, setReportCardOpen] = useState(false);
 
   // Form states
   const [displayName, setDisplayName] = useState(
@@ -163,12 +186,81 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
   }, [profile, user, state.playerName, state.holdingName]);
 
   const tradeStats = useMemo(() => {
-    const closed = state.trades.filter((t) => t.realizedPnlTry !== 0);
-    const wins = closed.filter((t) => t.realizedPnlTry > 0).length;
-    const winRate = closed.length > 0 ? Math.round((wins / closed.length) * 100) : 0;
-    const realized = closed.reduce((sum, t) => sum + t.realizedPnlTry, 0);
-    return { total: state.trades.length, closedCount: closed.length, winRate, realized };
-  }, [state.trades]);
+    const closed = state.trades.filter((tr) => tr.realizedPnlTry !== 0);
+    const wins = closed.filter((tr) => tr.realizedPnlTry > 0);
+    const losses = closed.filter((tr) => tr.realizedPnlTry < 0);
+    const winRate = closed.length > 0 ? Math.round((wins.length / closed.length) * 100) : 0;
+    const realized = closed.reduce((sum, tr) => sum + tr.realizedPnlTry, 0);
+    const grossProfit = wins.reduce((s, tr) => s + tr.realizedPnlTry, 0);
+    const grossLoss = Math.abs(losses.reduce((s, tr) => s + tr.realizedPnlTry, 0));
+    const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? 3.5 : 0;
+    const bestTrade = closed.reduce((mx, tr) => Math.max(mx, tr.realizedPnlTry), 0);
+    const worstTrade = closed.reduce((mn, tr) => Math.min(mn, tr.realizedPnlTry), 0);
+    const avgLev =
+      state.positions.length > 0
+        ? state.positions.reduce((s, p) => s + p.leverage, 0) / state.positions.length
+        : 1;
+    const disciplineScore = Math.max(
+      28,
+      Math.min(
+        99,
+        Math.round(
+          55 +
+            (winRate - 45) * 0.45 +
+            Math.min(18, state.completedModules.length * 1.5) -
+            Math.max(0, avgLev - 20) * 0.4
+        )
+      )
+    );
+    const dnaTitle =
+      avgLev >= 35
+        ? 'Agresif Kaldıraç Avcısı'
+        : winRate >= 60 && disciplineScore >= 75
+        ? 'Kurumsal Quant Stratejist'
+        : state.employees.length >= 2
+        ? 'Holding & Sermaye Mimarı'
+        : 'Disiplinli Büyüme Traderı';
+
+    // Category activity breakdown for Recharts
+    const symCounts: Record<string, number> = {};
+    for (const tr of state.trades) {
+      symCounts[tr.symbol] = (symCounts[tr.symbol] ?? 0) + 1;
+    }
+    const topSymbols = Object.entries(symCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([symbol, count]) => ({ symbol, count }));
+
+    return {
+      total: state.trades.length,
+      closedCount: closed.length,
+      winRate,
+      realized,
+      profitFactor,
+      bestTrade,
+      worstTrade,
+      avgLev,
+      disciplineScore,
+      dnaTitle,
+      topSymbols,
+    };
+  }, [state.trades, state.positions, state.completedModules.length, state.employees.length]);
+
+  const referralCode = useMemo(() => {
+    const clean = (username || 'BROKER').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 6) || 'BROKER';
+    const num = ((state.xp + state.day * 37) % 8999) + 1000;
+    return `BA-${clean}-${num}`;
+  }, [username, state.xp, state.day]);
+
+  const copyReferral = () => {
+    try {
+      void navigator.clipboard?.writeText(referralCode);
+    } catch {
+      // ignore clipboard errors in restricted iframes
+    }
+    setCopiedRef(true);
+    setTimeout(() => setCopiedRef(false), 2000);
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,35 +326,42 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
     label: string;
     sub: string;
     icon: React.ComponentType<{ className?: string }>;
-    tint: string;
+    accent: string;
   }[] = [
+    {
+      id: 'analytics',
+      label: t('Kariyer & Risk DNA', 'Career & Risk DNA'),
+      sub: t('Analitik, kupa & davet', 'Analytics, trophies & invite'),
+      icon: BarChart3,
+      accent: '#F5D37A',
+    },
     {
       id: 'identity',
       label: t('Kimlik & Oturum', 'Identity & Session'),
-      sub: t('Hesap, kariyer & ünvan', 'Account, career & rank'),
+      sub: t('Hesap, bio & ünvan', 'Account, bio & rank'),
       icon: UserCheck,
-      tint: 'text-amber-600 bg-amber-50 border-amber-200',
+      accent: '#0ECB81',
     },
     {
       id: 'preferences',
-      label: t('Dil, Tema & Veri', 'Language, Theme & Feed'),
-      sub: t('TR/EN, kur ve canlı akış', 'TR/EN, currency & live feed'),
+      label: t('Dil, Tema & Veri', 'Language & Feed'),
+      sub: t('TR/EN, kur & canlı akış', 'TR/EN, FX & live feed'),
       icon: Sliders,
-      tint: 'text-sky-600 bg-sky-50 border-sky-200',
+      accent: '#38BDF8',
     },
     {
       id: 'backup',
       label: t('Yedek & Raporlar', 'Backup & Reports'),
-      sub: t('JSON, CSV ve bilanço', 'JSON, CSV & statements'),
+      sub: t('JSON, CSV & bilanço', 'JSON, CSV & statements'),
       icon: Database,
-      tint: 'text-emerald-600 bg-emerald-50 border-emerald-200',
+      accent: '#A855F7',
     },
     {
       id: 'security',
-      label: t('Güvenlik & Sıfırla', 'Security & Reset'),
-      sub: t('Oturum ve hesap kontrolü', 'Session & account controls'),
+      label: t('Güvenlik', 'Security'),
+      sub: t('Oturum & hesap kontrolü', 'Session & account'),
       icon: ShieldAlert,
-      tint: 'text-rose-600 bg-rose-50 border-rose-200',
+      accent: '#F6465D',
     },
   ];
 
@@ -270,15 +369,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
-      {/* Visual Sunlit Financial Skyline Profile Hero */}
-      <section className="relative rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-900">
+      {/* Twilight Bosphorus Obsidian Penthouse Profile Hero */}
+      <section className="relative rounded-2xl overflow-hidden border border-[#232A36] shadow-xl bg-[#0B0F17]">
         <img
           src={APP_IMAGES.profileCover}
-          alt="Holding Profil Kapağı"
+          alt="BrokerAcademy Profil Kapağı"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-55"
+          className="absolute inset-0 w-full h-full object-cover opacity-50"
         />
-        <div className="media-hero-dark relative z-10 bg-gradient-to-r from-slate-950/90 via-slate-900/80 to-slate-900/55 p-5 sm:p-6">
+        <div className="media-hero-dark relative z-10 bg-gradient-to-r from-[#07090D]/92 via-[#0B0F17]/82 to-[#0B0F17]/55 p-5 sm:p-6">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="flex items-center gap-4 min-w-0">
               {user?.photoURL ? (
@@ -356,14 +455,32 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
                 <HoldingCrest officeLevel={state.officeLevel} />
               </div>
 
+              <button
+                type="button"
+                onClick={() => setReportCardOpen(true)}
+                className="px-3.5 py-2.5 rounded-xl bg-[#0ECB81]/20 hover:bg-[#0ECB81]/30 border border-[#0ECB81]/45 text-emerald-100 font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+              >
+                <Share2 className="w-4 h-4 text-[#0ECB81]" />
+                {t('Portföy Karnesi', 'Report Card')}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('broker-open-tour'))}
+                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/18 border border-white/20 text-white font-bold text-xs flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+              >
+                <Compass className="w-4 h-4 text-[#FCD535]" />
+                {t('Hızlı Tur', 'Quick Tour')}
+              </button>
+
               {!user ? (
                 <button
                   type="button"
                   onClick={signInWithGoogle}
                   disabled={authLoading}
-                  className="px-4 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-amber-50 font-extrabold text-xs flex items-center gap-2 shadow-md transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2.5 rounded-xl gold-gradient text-[#0B0E11] hover:brightness-105 font-extrabold text-xs flex items-center gap-2 shadow-md transition-all cursor-pointer disabled:opacity-50"
                 >
-                  <LogIn className="w-4 h-4 text-amber-600" />
+                  <LogIn className="w-4 h-4" />
                   {authLoading
                     ? t('Bağlanıyor...', 'Connecting...')
                     : t('Google ile Oturum Aç', 'Sign In with Google')}
@@ -479,8 +596,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
         </div>
       )}
 
-      {/* 4 Tactile Card Navigation Buttons */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      {/* 5 Executive Obsidian Navigation Cards */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
         {PROFILE_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -489,39 +606,261 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`p-3.5 rounded-2xl border text-left transition-all flex items-center gap-3 cursor-pointer ${
+              className={`p-3 rounded-xl border text-left transition-all flex items-center gap-2.5 cursor-pointer ${
                 active
-                  ? 'bg-slate-900 text-white border-slate-900 shadow-md'
-                  : 'bg-white text-slate-800 border-slate-200 hover:border-amber-400 hover:shadow-xs'
+                  ? 'bg-[#182132] text-white border-[#F5D37A]/60 shadow-md'
+                  : 'bg-[#0F141E] text-[#CBD5E1] border-white/[0.08] hover:border-white/[0.2]'
               }`}
             >
               <div
-                className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${
-                  active ? 'bg-amber-400 text-slate-950 border-amber-400' : tab.tint
-                }`}
+                className="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: active ? tab.accent : `${tab.accent}18`,
+                  borderColor: `${tab.accent}45`,
+                  color: active ? '#07090D' : tab.accent,
+                }}
               >
-                <Icon className="w-5 h-5" />
+                <Icon className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div
-                  className={`font-display font-bold text-xs sm:text-sm truncate ${
-                    active ? 'text-white' : 'text-slate-900'
-                  }`}
-                >
+                <div className="font-display font-bold text-xs text-white truncate">
                   {tab.label}
                 </div>
-                <div
-                  className={`text-[11px] truncate ${
-                    active ? 'text-slate-300' : 'text-slate-500'
-                  }`}
-                >
-                  {tab.sub}
-                </div>
+                <div className="text-[10px] text-[#848E9C] truncate">{tab.sub}</div>
               </div>
             </button>
           );
         })}
       </div>
+
+      {/* TAB 0: EXECUTIVE CAREER ANALYTICS, RISK DNA, TROPHY ROOM & VIP REFERRAL */}
+      {activeTab === 'analytics' && (
+        <div className="space-y-5 animate-page-enter">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Trader Risk DNA & Performance Scorecard */}
+            <div className="lg:col-span-7 rounded-2xl bg-[#0F141E] border border-white/[0.08] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.07]">
+                <div>
+                  <div className="text-[10.5px] font-mono font-bold uppercase text-[#F5D37A]">
+                    {t('YATIRIMCI RİSK DNA PROFİLİ', 'TRADER RISK DNA PROFILE')}
+                  </div>
+                  <h2 className="font-display font-extrabold text-lg text-white mt-0.5">
+                    {tradeStats.dnaTitle}
+                  </h2>
+                </div>
+                <div className="px-3 py-1.5 rounded-xl bg-[#0A0E16] border border-[#0ECB81]/35 font-mono text-xs font-extrabold text-[#0ECB81] tabular-nums">
+                  {t('Disiplin', 'Discipline')}: {tradeStats.disciplineScore}/100
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono tabular-nums">
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-[#7D8899]">{t('Kâr Faktörü', 'Profit Factor')}</div>
+                  <div className="text-base font-extrabold text-[#F5D37A] mt-0.5">
+                    {tradeStats.profitFactor > 0 ? tradeStats.profitFactor.toFixed(2) : '—'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-[#7D8899]">{t('En İyi İşlem', 'Best Trade')}</div>
+                  <div className="text-base font-extrabold text-[#0ECB81] mt-0.5 truncate">
+                    +{formatMoney(tradeStats.bestTrade, state.currency, state.usdTryRate, true)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-[#7D8899]">{t('En Büyük Kayıp', 'Max Loss')}</div>
+                  <div className="text-base font-extrabold text-[#F6465D] mt-0.5 truncate">
+                    {formatMoney(tradeStats.worstTrade, state.currency, state.usdTryRate, true)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-[#7D8899]">{t('Ort. Kaldıraç', 'Avg Leverage')}</div>
+                  <div className="text-base font-extrabold text-[#38BDF8] mt-0.5">
+                    {tradeStats.avgLev.toFixed(1)}x
+                  </div>
+                </div>
+              </div>
+
+              {/* Most Traded Instruments Bar Chart (Recharts) */}
+              <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-4 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-bold text-white flex items-center gap-1.5">
+                    <Activity className="w-3.5 h-3.5 text-[#38BDF8]" />
+                    {t('En Çok İşlem Yapılan Enstrümanlar', 'Most Traded Instruments')}
+                  </span>
+                  <span className="font-mono text-[11px] text-[#7D8899]">
+                    {tradeStats.total} {t('Toplam Emir', 'Total Orders')}
+                  </span>
+                </div>
+                {tradeStats.topSymbols.length > 0 ? (
+                  <div className="h-44 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={tradeStats.topSymbols} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+                        <XAxis dataKey="symbol" stroke="#64748B" fontSize={11} tickLine={false} axisLine={false} />
+                        <YAxis stroke="#64748B" fontSize={10} tickLine={false} axisLine={false} allowDecimals={false} />
+                        <RechartsTooltip
+                          contentStyle={{
+                            backgroundColor: '#0F141E',
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            borderRadius: '10px',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                          {tradeStats.topSymbols.map((_, idx) => (
+                            <Cell
+                              key={idx}
+                              fill={['#F5D37A', '#0ECB81', '#38BDF8', '#A855F7', '#F97316', '#EC4899'][idx % 6]}
+                            />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <div className="h-32 flex flex-col items-center justify-center text-center gap-2">
+                    <p className="text-xs text-[#848E9C]">
+                      {t('Henüz tamamlanmış işlem geçmişiniz yok. İlk emrinizle analitik grafiğiniz oluşur.', 'No trade history yet. Execute your first order to populate analytics.')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('trade', { tradeTab: 'terminal' })}
+                      className="px-3.5 py-1.5 rounded-lg gold-gradient text-[#07090D] text-xs font-extrabold cursor-pointer"
+                    >
+                      {t('Borsaya Git', 'Go to Exchange')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right 5 Cols: VIP Referral Hub & Academy Quick Passport */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="rounded-2xl bg-[#0F141E] border border-[#F5D37A]/30 p-5 space-y-3.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Crown className="w-4 h-4 text-[#F5D37A]" />
+                    <h3 className="font-display font-bold text-sm text-white">
+                      {t('VIP Referans & Davet Kodu', 'VIP Referral & Invite Code')}
+                    </h3>
+                  </div>
+                  <span className="font-mono text-[10px] font-bold text-[#0ECB81]">+%10 BONUS</span>
+                </div>
+                <p className="text-xs text-[#9AA5B6]">
+                  {t(
+                    'Arkadaşlarını davet et; aynı piyasa verileriyle liderlik tablosunda yarışın ve ekstra başlangıç sermayesi kazanın.',
+                    'Invite friends to compete on live 1:1 market feeds and earn bonus starting capital.'
+                  )}
+                </p>
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 h-10 px-3.5 rounded-xl bg-[#0A0E16] border border-white/[0.1] font-mono font-bold text-sm text-[#F5D37A] flex items-center justify-between">
+                    <span>{referralCode}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={copyReferral}
+                    className="h-10 px-4 rounded-xl gold-gradient text-[#07090D] font-extrabold text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                  >
+                    {copiedRef ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedRef ? t('Kopyalandı', 'Copied') : t('Kopyala', 'Copy')}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-[#0F141E] border border-white/[0.08] p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-display font-bold text-sm text-white flex items-center gap-2">
+                    <GraduationCap className="w-4 h-4 text-[#A855F7]" />
+                    {t('Akademik & Kurumsal Yetkinlik', 'Academic & Executive Credentials')}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('academy', { academyTab: 'exam' })}
+                    className="text-[11px] font-bold text-[#F5D37A] hover:underline cursor-pointer"
+                  >
+                    {t('Sertifikaya Git →', 'Diploma →')}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-xl bg-[#0A0E16] border border-white/[0.06] p-3">
+                    <div className="text-[10px] text-[#7D8899]">{t('Tamamlanan Ders', 'Completed Lessons')}</div>
+                    <div className="font-mono font-extrabold text-base text-white mt-0.5">
+                      {state.completedModules.length}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0A0E16] border border-white/[0.06] p-3">
+                    <div className="text-[10px] text-[#7D8899]">{t('Grafik Çizim Pratiği', 'Chart Drills')}</div>
+                    <div className="font-mono font-extrabold text-base text-[#0ECB81] mt-0.5">
+                      {state.chartDrillsCompleted}
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0A0E16] border border-white/[0.06] p-3">
+                    <div className="text-[10px] text-[#7D8899]">{t('Kredi Derecesi', 'Credit Rating')}</div>
+                    <div className="font-mono font-extrabold text-base text-[#38BDF8] mt-0.5">
+                      {state.creditScore} / 999
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#0A0E16] border border-white/[0.06] p-3">
+                    <div className="text-[10px] text-[#7D8899]">{t('Günlük Seri', 'Active Streak')}</div>
+                    <div className="font-mono font-extrabold text-base text-orange-400 mt-0.5 flex items-center gap-1">
+                      <Flame className="w-3.5 h-3.5" />
+                      {state.dailyStreak ?? 1} {t('Gün', 'd')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Executive Trophy & Badge Showcase */}
+          <div className="rounded-2xl bg-[#0F141E] border border-white/[0.08] p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Trophy className="w-4 h-4 text-[#F5D37A]" />
+                <h3 className="font-display font-bold text-sm sm:text-base text-white">
+                  {t('Kurumsal Başarı & Kupa Vitrini', 'Executive Trophy & Badge Showcase')}
+                </h3>
+              </div>
+              <span className="font-mono text-xs font-bold text-[#F5D37A] tabular-nums">
+                {state.claimedBadges.length} / {BADGE_DEFINITIONS.length} {t('Kazanıldı', 'Claimed')}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {BADGE_DEFINITIONS.slice(0, 8).map((badge) => {
+                const claimed = state.claimedBadges.includes(badge.id);
+                return (
+                  <div
+                    key={badge.id}
+                    className={`rounded-xl p-3.5 border flex flex-col justify-between gap-2 ${
+                      claimed
+                        ? 'bg-[#151E2E] border-[#F5D37A]/45'
+                        : 'bg-[#0A0E16] border-white/[0.06] opacity-80'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-bold text-xs text-white leading-snug">{badge.title}</div>
+                      {claimed ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#0ECB81] shrink-0" />
+                      ) : (
+                        <Award className="w-4 h-4 text-[#64748B] shrink-0" />
+                      )}
+                    </div>
+                    <p className="text-[11px] text-[#8D98A9] line-clamp-2">{badge.description}</p>
+                    <div className="flex items-center justify-between pt-1 text-[10px] font-mono">
+                      <span className="text-[#F5D37A] font-bold">
+                        +{formatMoney(badge.rewardTry, state.currency, state.usdTryRate, true)}
+                      </span>
+                      <span className={claimed ? 'text-[#0ECB81] font-bold' : 'text-[#64748B]'}>
+                        {claimed ? t('KAZANILDI', 'UNLOCKED') : `+${badge.rewardXp} XP`}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: IDENTITY & PROFILE EDITOR */}
       {activeTab === 'identity' && (
@@ -972,7 +1311,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
                     : 'bg-slate-100 text-slate-500'
                 }`}
               >
-                {whaleAlertsEnabled ? 'Canlı Binance' : 'Kapalı'}
+                {whaleAlertsEnabled ? 'Canlı Akış' : 'Kapalı'}
               </span>
             </div>
             <div>
@@ -980,7 +1319,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
                 Gerçek Balina Radarı
               </div>
               <div className="text-xs text-slate-500 mt-0.5">
-                Binance yüksek hacimli blok emirlerini anlık bildir.
+                Yüksek hacimli kurumsal blok emirlerini anlık bildir.
               </div>
             </div>
           </button>
@@ -1004,8 +1343,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
               >
                 <Wifi className="w-5 h-5 text-emerald-600 shrink-0" />
                 <div>
-                  <div className="font-bold text-xs">Canlı Binance Verisi</div>
-                  <div className="text-[11px] opacity-80">Gerçek piyasa fiyatları & aggTrades</div>
+                  <div className="font-bold text-xs">Canlı Küresel Piyasa Verisi</div>
+                  <div className="text-[11px] opacity-80">1:1 gerçek piyasa fiyatları & blok emirler</div>
                 </div>
               </button>
               <button
@@ -1241,6 +1580,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ engine, onNavigate }) 
           </div>
         </div>
       )}
+      <PortfolioReportCardModal
+        open={reportCardOpen}
+        engine={engine}
+        onClose={() => setReportCardOpen(false)}
+      />
     </div>
   );
 };

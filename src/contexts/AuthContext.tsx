@@ -64,9 +64,12 @@ export interface SaveProfilePayload {
   level: number;
 }
 
+export const MASTER_ADMIN_EMAIL = 'zencirci1925@gmail.com';
+
 interface AuthContextValue {
   user: User | null;
   profile: MemberProfile | null;
+  isMasterAdmin: boolean;
   authReady: boolean;
   authLoading: boolean;
   needsRegistration: boolean;
@@ -332,11 +335,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const clearAuthError = useCallback(() => setAuthError(null), []);
 
+  const isMasterAdmin = Boolean(
+    user?.email && user.email.trim().toLowerCase() === MASTER_ADMIN_EMAIL
+  );
+
   return (
     <AuthContext.Provider
       value={{
         user,
         profile,
+        isMasterAdmin,
         authReady,
         authLoading,
         needsRegistration,

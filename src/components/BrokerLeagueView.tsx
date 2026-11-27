@@ -1,9 +1,34 @@
-import React, { useMemo } from 'react';
-import { Award, CheckCircle2, Crown, Medal, Shield, Trophy } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Award,
+  CheckCircle2,
+  Clock,
+  Crown,
+  Medal,
+  RefreshCw,
+  Shield,
+  Trophy,
+  Users,
+} from 'lucide-react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { useAppSettings } from '../contexts/AppSettingsContext';
+import { useAuth } from '../contexts/AuthContext';
 import { APP_IMAGES } from '../data/signalsAndBaskets';
+import { db } from '../firebase';
 import { GameEngine } from '../hooks/useGameEngine';
 import { formatMoney } from '../utils/formatters';
+
+interface LivePublicPlayer {
+  uid: string;
+  displayName: string;
+  username: string;
+  holdingName: string;
+  favoriteMarket?: string;
+  avatarColor?: string;
+  photoURL?: string;
+  rankTitle?: string;
+  level: number;
+}
 
 interface BrokerLeagueViewProps {
   engine: GameEngine;
@@ -94,8 +119,58 @@ const RIVAL_BROKERS: RivalEntry[] = [
 ];
 
 export const BrokerLeagueView: React.FC<BrokerLeagueViewProps> = ({ engine }) => {
-  const { t } = useAppSettings();
+  const { t, maskMoney } = useAppSettings();
+  const { user } = useAuth();
   const { state, marketMap, netWorthTry, claimLeagueTierReward } = engine;
+
+  const [boardTab, setBoardTab] = useState<'seasonal' | 'live_players'>('seasonal');
+  const [livePlayers, setLivePlayers] = useState<LivePublicPlayer[]>([]);
+  const [loadingPlayers, setLoadingPlayers] = useState(false);
+
+  const loadLivePlayers = useCallback(async () => {
+    setLoadingPlayers(true);
+    try {
+      const q = query(
+        collection(db, 'publicProfiles'),
+        where('visibility', '==', 'public'),
+        limit(40)
+      );
+      const snap = await getDocs(q);
+      const list: LivePublicPlayer[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        list.push({
+          uid: String(d.uid || docSnap.id),
+          displayName: String(d.displayName || 'Broker'),
+          username: String(d.username || 'trader'),
+          holdingName: String(d.holdingName || 'Holding'),
+          favoriteMarket: typeof d.favoriteMarket === 'string' ? d.favoriteMarket : undefined,
+          avatarColor: typeof d.avatarColor === 'string' ? d.avatarColor : '#D97706',
+          photoURL: typeof d.photoURL === 'string' ? d.photoURL : undefined,
+          rankTitle: typeof d.rankTitle === 'string' ? d.rankTitle : 'Broker',
+          level: Number.isFinite(Number(d.level)) ? Number(d.level) : 1,
+        });
+      });
+      list.sort((a, b) => b.level - a.level);
+      setLivePlayers(list);
+    } catch {
+      // Keep existing list silently if offline or unauthenticated
+    } finally {
+      setLoadingPlayers(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLivePlayers();
+  }, [loadLivePlayers]);
+
+  const weeklyCountdown = useMemo(() => {
+    const now = new Date();
+    const dayOfWeek = now.getDay(); // 0=Sun
+    const daysLeft = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+    const hoursLeft = Math.max(0, 23 - now.getHours());
+    return `${daysLeft}g ${hoursLeft}s`;
+  }, []);
 
   const currentDivision = useMemo(() => {
     let best = LEAGUE_DIVISIONS[0];
@@ -253,7 +328,7 @@ export const BrokerLeagueView: React.FC<BrokerLeagueViewProps> = ({ engine }) =>
                 {t('Net Servetin', 'Your Net Worth')}
               </div>
               <div className="text-base font-extrabold text-white">
-                {formatMoney(netWorthTry, state.currency, state.usdTryRate, true)}
+                {maskMoney(formatMoney(netWorthTry, state.currency, state.usdTryRate, true))}
               </div>
             </div>
           </div>
@@ -316,79 +391,219 @@ export const BrokerLeagueView: React.FC<BrokerLeagueViewProps> = ({ engine }) =>
         })}
       </div>
 
-      {/* Live Ranked Leaderboard Table */}
+      {/* Live Ranked Leaderboard Table + Real Registered Players Tab */}
       <div className="bg-white dark:bg-[#181A20] border border-slate-200 dark:border-[#2B3139] rounded-2xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-[#2B3139] flex items-center justify-between">
-          <div className="font-display font-bold text-sm text-slate-900 dark:text-[#EAECEF] flex items-center gap-2">
-            <Award className="w-4 h-4 text-amber-500" />
-            {t('Canlı Liderlik Tablosu (Piyasa Hareketleriyle Anlık Güncellenir)', 'Live Leaderboard (Updated with Market Moves)')}
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 dark:border-[#2B3139] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setBoardTab('seasonal')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                boardTab === 'seasonal'
+                  ? 'gold-gradient text-[#07090D]'
+                  : 'bg-[#0F141E] text-slate-300 border border-white/10 hover:text-white'
+              }`}
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>{t('Sezonluk Broker Ligi', 'Seasonal Broker League')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setBoardTab('live_players')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                boardTab === 'live_players'
+                  ? 'bg-[#0ECB81] text-[#07140E]'
+                  : 'bg-[#0F141E] text-slate-300 border border-white/10 hover:text-white'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>
+                {t('Canlı Üyeler Turnuvası', 'Live Players Championship')} ({livePlayers.length})
+              </span>
+            </button>
           </div>
-          <span className="text-xs text-slate-500 dark:text-[#848E9C]">
-            {t('Gün', 'Day')} {state.day}
-          </span>
+
+          <div className="flex items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0F141E] border border-white/10 font-mono text-[#FCD535]">
+              <Clock className="w-3.5 h-3.5" />
+              {t('Haftalık Sıfırlama:', 'Weekly Reset:')} {weeklyCountdown}
+            </span>
+            {boardTab === 'live_players' && (
+              <button
+                type="button"
+                onClick={() => void loadLivePlayers()}
+                disabled={loadingPlayers}
+                className="p-1.5 rounded-lg bg-[#0F141E] hover:bg-[#192235] border border-white/10 text-slate-200 cursor-pointer disabled:opacity-50"
+                title={t('Listeyi Yenile', 'Refresh Leaderboard')}
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingPlayers ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-[#0B0E11] text-slate-500 dark:text-[#848E9C] border-b border-slate-200 dark:border-[#2B3139]">
-              <tr>
-                <th className="py-2.5 px-4 font-semibold">#</th>
-                <th className="py-2.5 px-4 font-semibold">{t('Broker & Holding', 'Broker & Holding')}</th>
-                <th className="py-2.5 px-4 font-semibold text-right">{t('Kazanma %', 'Win Rate')}</th>
-                <th className="py-2.5 px-4 font-semibold text-right">{t('Düello', 'Duels')}</th>
-                <th className="py-2.5 px-4 font-semibold text-right">{t('Toplam Servet', 'Net Worth')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-[#2B3139] font-mono tabular-nums">
-              {leaderboard.map((row, idx) => {
-                const rank = idx + 1;
-                return (
-                  <tr
-                    key={row.id}
-                    className={
-                      row.isPlayer
-                        ? 'bg-amber-50/80 dark:bg-amber-500/15 font-bold'
-                        : 'hover:bg-slate-50 dark:hover:bg-[#1E2329]'
-                    }
-                  >
-                    <td className="py-3 px-4">
-                      {rank === 1 ? (
-                        <Crown className="w-4 h-4 text-amber-500" />
-                      ) : rank <= 3 ? (
-                        <Medal className="w-4 h-4 text-sky-500" />
-                      ) : (
-                        <span className="text-slate-500 dark:text-[#848E9C]">#{rank}</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-sans">
-                      <div className="font-bold text-slate-900 dark:text-[#EAECEF] flex items-center gap-1.5">
-                        <span>{row.name}</span>
-                        {row.isPlayer && (
-                          <span className="text-[11px] font-bold text-amber-600 dark:text-[#FCD535]">
-                            ({t('Sen', 'You')})
-                          </span>
+        {boardTab === 'seasonal' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-[#0B0E11] text-slate-500 dark:text-[#848E9C] border-b border-slate-200 dark:border-[#2B3139]">
+                <tr>
+                  <th className="py-2.5 px-4 font-semibold">#</th>
+                  <th className="py-2.5 px-4 font-semibold">{t('Broker & Holding', 'Broker & Holding')}</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">{t('Kazanma %', 'Win Rate')}</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">{t('Düello', 'Duels')}</th>
+                  <th className="py-2.5 px-4 font-semibold text-right">{t('Toplam Servet', 'Net Worth')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-[#2B3139] font-mono tabular-nums">
+                {leaderboard.map((row, idx) => {
+                  const rank = idx + 1;
+                  return (
+                    <tr
+                      key={row.id}
+                      className={
+                        row.isPlayer
+                          ? 'bg-amber-50/80 dark:bg-amber-500/15 font-bold'
+                          : 'hover:bg-slate-50 dark:hover:bg-[#1E2329]'
+                      }
+                    >
+                      <td className="py-3 px-4">
+                        {rank === 1 ? (
+                          <Crown className="w-4 h-4 text-amber-500" />
+                        ) : rank <= 3 ? (
+                          <Medal className="w-4 h-4 text-sky-500" />
+                        ) : (
+                          <span className="text-slate-500 dark:text-[#848E9C]">#{rank}</span>
                         )}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-[#848E9C]">
-                        {row.holding}
-                        {row.ticker ? ` · BIST:${row.ticker}` : ''}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-right text-emerald-600 dark:text-[#0ECB81]">
-                      %{row.winRatePct}
-                    </td>
-                    <td className="py-3 px-4 text-right text-slate-700 dark:text-[#EAECEF]">
-                      {row.duelWins}G
-                    </td>
-                    <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-[#EAECEF]">
-                      {formatMoney(row.netWorthTry, state.currency, state.usdTryRate, true)}
-                    </td>
+                      </td>
+                      <td className="py-3 px-4 font-sans">
+                        <div className="font-bold text-slate-900 dark:text-[#EAECEF] flex items-center gap-1.5">
+                          <span>{row.name}</span>
+                          {row.isPlayer && (
+                            <span className="text-[11px] font-bold text-amber-600 dark:text-[#FCD535]">
+                              ({t('Sen', 'You')})
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-[#848E9C]">
+                          {row.holding}
+                          {row.ticker ? ` · BIST:${row.ticker}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-right text-emerald-600 dark:text-[#0ECB81]">
+                        %{row.winRatePct}
+                      </td>
+                      <td className="py-3 px-4 text-right text-slate-700 dark:text-[#EAECEF]">
+                        {row.duelWins}G
+                      </td>
+                      <td className="py-3 px-4 text-right font-bold text-slate-900 dark:text-[#EAECEF]">
+                        {row.isPlayer
+                          ? maskMoney(formatMoney(row.netWorthTry, state.currency, state.usdTryRate, true))
+                          : formatMoney(row.netWorthTry, state.currency, state.usdTryRate, true)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            {livePlayers.length === 0 ? (
+              <div className="p-8 text-center space-y-2">
+                <Users className="w-8 h-8 text-[#FCD535] mx-auto opacity-80" />
+                <div className="font-display font-bold text-sm text-white">
+                  {loadingPlayers
+                    ? t('Canlı oyuncular yükleniyor...', 'Loading live players...')
+                    : t('Henüz herkese açık kayıtlı üye görünmüyor', 'No public registered players yet')}
+                </div>
+                <p className="text-xs text-[#9AA5B6] max-w-md mx-auto">
+                  {t(
+                    'Google ile giriş yapıp profilini kaydettiğinde canlı haftalık turnuva tablosunda yerini alırsın.',
+                    'Sign in with Google and save your profile to appear on the live weekly championship leaderboard.'
+                  )}
+                </p>
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 dark:bg-[#0B0E11] text-slate-500 dark:text-[#848E9C] border-b border-slate-200 dark:border-[#2B3139]">
+                  <tr>
+                    <th className="py-2.5 px-4 font-semibold">#</th>
+                    <th className="py-2.5 px-4 font-semibold">{t('Üye & Holding', 'Member & Holding')}</th>
+                    <th className="py-2.5 px-4 font-semibold">{t('Uzmanlık', 'Market')}</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">{t('Ünvan', 'Rank')}</th>
+                    <th className="py-2.5 px-4 font-semibold text-right">{t('Seviye', 'Level')}</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-[#2B3139]">
+                  {livePlayers.map((p, idx) => {
+                    const rank = idx + 1;
+                    const isMe = Boolean(user && user.uid === p.uid);
+                    return (
+                      <tr
+                        key={p.uid}
+                        className={
+                          isMe
+                            ? 'bg-emerald-500/15 font-bold'
+                            : 'hover:bg-slate-50 dark:hover:bg-[#1E2329]'
+                        }
+                      >
+                        <td className="py-3 px-4 font-mono">
+                          {rank === 1 ? (
+                            <Crown className="w-4 h-4 text-amber-400" />
+                          ) : rank <= 3 ? (
+                            <Medal className="w-4 h-4 text-sky-400" />
+                          ) : (
+                            <span className="text-[#9AA5B6]">#{rank}</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2.5">
+                            {p.photoURL ? (
+                              <img
+                                src={p.photoURL}
+                                alt={p.displayName}
+                                referrerPolicy="no-referrer"
+                                className="w-8 h-8 rounded-lg object-cover border border-white/15 shrink-0"
+                              />
+                            ) : (
+                              <div
+                                className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold text-xs shrink-0"
+                                style={{ backgroundColor: p.avatarColor || '#D97706' }}
+                              >
+                                {p.displayName.slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div>
+                              <div className="font-bold text-white flex items-center gap-1.5">
+                                <span>{p.displayName}</span>
+                                {isMe && (
+                                  <span className="text-[11px] text-[#0ECB81]">({t('Sen', 'You')})</span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#9AA5B6]">
+                                @{p.username} · {p.holdingName}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-slate-300">
+                          {p.favoriteMarket || 'Kripto'}
+                        </td>
+                        <td className="py-3 px-4 text-right text-[#FCD535] font-semibold">
+                          {p.rankTitle || 'Broker'}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-extrabold text-white">
+                          Lv.{p.level}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

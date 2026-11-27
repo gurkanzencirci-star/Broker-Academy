@@ -21,14 +21,30 @@ interface AppSettingsContextValue {
   lang: AppLanguage;
   setLang: (lang: AppLanguage) => void;
   toggleLang: () => void;
+  /** Global Balance Privacy Mode — masks sensitive cash & net worth numbers across UI */
+  privacyMode: boolean;
+  setPrivacyMode: (enabled: boolean) => void;
+  togglePrivacyMode: () => void;
+  /** Returns '••••••' when privacyMode is active, otherwise returns the formatted value */
+  maskMoney: (formatted: string) => string;
   /** Instant bilingual helper: t('Türkçe metin', 'English text') */
   t: (tr: string, en: string) => string;
 }
 
 const THEME_STORAGE_KEY = 'broker_academy_theme_v1';
 const LANG_STORAGE_KEY = 'broker_academy_lang_v1';
+const PRIVACY_STORAGE_KEY = 'broker_academy_privacy_v1';
 
 const AppSettingsContext = createContext<AppSettingsContextValue | null>(null);
+
+function loadInitialPrivacy(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(PRIVACY_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function loadInitialLang(): AppLanguage {
   if (typeof window === 'undefined') return 'tr';
@@ -59,6 +75,7 @@ function syncHtmlLangImmediately(next: AppLanguage) {
 export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const theme: AppTheme = 'dark';
   const [lang, setLangState] = useState<AppLanguage>(loadInitialLang);
+  const [privacyMode, setPrivacyModeState] = useState<boolean>(loadInitialPrivacy);
   const langRef = useRef<AppLanguage>(lang);
   langRef.current = lang;
 
@@ -118,6 +135,32 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
     });
   }, []);
 
+  const setPrivacyMode = useCallback((enabled: boolean) => {
+    setPrivacyModeState(enabled);
+    try {
+      window.localStorage.setItem(PRIVACY_STORAGE_KEY, enabled ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const togglePrivacyMode = useCallback(() => {
+    setPrivacyModeState((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(PRIVACY_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const maskMoney = useCallback(
+    (formatted: string) => (privacyMode ? '••••••' : formatted),
+    [privacyMode]
+  );
+
   const t = useCallback((tr: string, en: string) => (lang === 'en' ? en : tr), [lang]);
 
   const value = useMemo<AppSettingsContextValue>(
@@ -129,9 +172,25 @@ export const AppSettingsProvider: React.FC<{ children: React.ReactNode }> = ({ c
       lang,
       setLang,
       toggleLang,
+      privacyMode,
+      setPrivacyMode,
+      togglePrivacyMode,
+      maskMoney,
       t,
     }),
-    [theme, setTheme, toggleTheme, lang, setLang, toggleLang, t]
+    [
+      theme,
+      setTheme,
+      toggleTheme,
+      lang,
+      setLang,
+      toggleLang,
+      privacyMode,
+      setPrivacyMode,
+      togglePrivacyMode,
+      maskMoney,
+      t,
+    ]
   );
 
   return <AppSettingsContext.Provider value={value}>{children}</AppSettingsContext.Provider>;
@@ -148,6 +207,10 @@ export function useAppSettings(): AppSettingsContextValue {
       lang: 'tr',
       setLang: () => {},
       toggleLang: () => {},
+      privacyMode: false,
+      setPrivacyMode: () => {},
+      togglePrivacyMode: () => {},
+      maskMoney: (v) => v,
       t: (tr) => tr,
     };
   }

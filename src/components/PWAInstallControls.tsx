@@ -107,8 +107,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
                 </li>
                 <li>
                   {t(
-                    'Sağ üstten "Ekle" dediğinizde FinansPro telefonunuza tam ekran uygulama olarak kurulur.',
-                    'Tap "Add" to install FinansPro as a full-screen app on your home screen.'
+                    'Sağ üstten "Ekle" dediğinizde BrokerAcademy telefonunuza tam ekran uygulama olarak kurulur.',
+                    'Tap "Add" to install BrokerAcademy as a full-screen app on your home screen.'
                   )}
                 </li>
               </ol>
@@ -128,8 +128,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ variant = 'h
                 </li>
                 <li>
                   {t(
-                    'Onayladığınızda FinansPro kendi ikonuyla uygulama çekmecenize eklenir ve tarayıcı çubuğu olmadan tam ekran açılır.',
-                    'Confirm to add FinansPro with its own launcher icon and full-screen standalone display.'
+                    'Onayladığınızda BrokerAcademy kendi ikonuyla uygulama çekmecenize eklenir ve tarayıcı çubuğu olmadan tam ekran açılır.',
+                    'Confirm to add BrokerAcademy with its own launcher icon and full-screen standalone display.'
                   )}
                 </li>
               </ol>

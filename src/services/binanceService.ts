@@ -72,7 +72,7 @@ export async function fetchRealBinanceWhaleTrades(
             notionalUsd,
             notionalTry: notionalUsd * usdTryRate,
             timestamp: t.T,
-            source: 'Binance Canlı Emir Akışı',
+            source: 'Canlı Kripto Emir Akışı',
           };
         });
 
@@ -234,7 +234,7 @@ export async function fetchAllBinanceUsdtInstruments(
         binanceSymbol: item.symbol,
         name: `${base} / USDT`,
         category: 'crypto',
-        sector: quoteVolUsd > 35_000_000 ? 'Binance Major' : 'Binance Altcoin',
+        sector: quoteVolUsd > 35_000_000 ? 'Majör Kripto' : 'Küresel Altcoin',
         priceTry,
         basePriceTry: priceTry,
         change24h: chg,
@@ -459,3 +459,161 @@ export function generateRealisticCandles(
 
   return candles;
 }
+
+export interface LiveStreamTick {
+  symbol: string; // e.g. 'BTC'
+  lastUsd: number;
+  openUsd: number;
+  highUsd: number;
+  lowUsd: number;
+  quoteVolumeUsd: number;
+  change24h: number;
+}
+
+/**
+ * Subscribes to real-time 1-second public multi-asset miniTicker stream (100% free, zero API keys).
+ * Updates all USDT crypto pairs and live USDTTRY FX rate continuously with auto-reconnect.
+ */
+export function subscribeLiveCryptoStream(
+  onBatch: (payload: { ticks: Record<string, LiveStreamTick>; usdtTry?: number }) => void,
+  onStatus?: (connected: boolean) => void
+): () => void {
+  if (typeof window === 'undefined' || typeof WebSocket === 'undefined') {
+    return () => {};
+  }
+
+  let closed = false;
+  let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryMs = 1500;
+
+  const connect = () => {
+    if (closed) return;
+    try {
+      ws = new WebSocket('wss://data-stream.binance.vision/ws/!miniTicker@arr');
+      ws.onopen = () => {
+        retryMs = 1500;
+        onStatus?.(true);
+      };
+      ws.onmessage = (evt) => {
+        if (closed) return;
+        try {
+          const arr = JSON.parse(String(evt.data)) as Array<{
+            s: string;
+            c: string;
+            o: string;
+            h: string;
+            l: string;
+            q: string;
+          }>;
+          if (!Array.isArray(arr) || arr.length === 0) return;
+
+          const ticks: Record<string, LiveStreamTick> = {};
+          let usdtTry: number | undefined;
+
+          for (const item of arr) {
+            const sym = item.s;
+            if (!sym) continue;
+            if (sym === 'USDTTRY') {
+              const p = parseFloat(item.c);
+              if (Number.isFinite(p) && p > 10 && p < 250) {
+                usdtTry = p;
+              }
+              continue;
+            }
+            if (!sym.endsWith('USDT')) continue;
+            const base = sym.slice(0, -4);
+            const lastUsd = parseFloat(item.c);
+            const openUsd = parseFloat(item.o) || lastUsd;
+            const highUsd = parseFloat(item.h) || lastUsd;
+            const lowUsd = parseFloat(item.l) || lastUsd;
+            const quoteVolumeUsd = parseFloat(item.q) || 0;
+            if (!Number.isFinite(lastUsd) || lastUsd <= 0) continue;
+            const change24h = openUsd > 0 ? ((lastUsd - openUsd) / openUsd) * 100 : 0;
+            ticks[base] = {
+              symbol: base,
+              lastUsd,
+              openUsd,
+              highUsd,
+              lowUsd,
+              quoteVolumeUsd,
+              change24h: Number(change24h.toFixed(2)),
+            };
+          }
+
+          if (Object.keys(ticks).length > 0 || usdtTry) {
+            onBatch({ ticks, usdtTry });
+          }
+        } catch {
+          // ignore malformed frame
+        }
+      };
+      ws.onerror = () => {
+        try {
+          ws?.close();
+        } catch {
+          // ignore
+        }
+      };
+      ws.onclose = () => {
+        onStatus?.(false);
+        if (!closed) {
+          reconnectTimer = setTimeout(connect, retryMs);
+          retryMs = Math.min(12_000, Math.round(retryMs * 1.6));
+        }
+      };
+    } catch {
+      onStatus?.(false);
+      if (!closed) {
+        reconnectTimer = setTimeout(connect, retryMs);
+      }
+    }
+  };
+
+  connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    try {
+      ws?.close();
+    } catch {
+      // ignore
+    }
+  };
+}
+
+export async function fetchSingleLiveQuote(
+  symbol: string
+): Promise<{
+  symbol: string;
+  priceTry: number;
+  change24h: number;
+  high24h: number;
+  low24h: number;
+  volume24h: number;
+} | null> {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
+    const res = await fetch(`/api/live-quote-one?symbol=${encodeURIComponent(symbol)}`, {
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      quote?: {
+        symbol: string;
+        priceTry: number;
+        change24h: number;
+        high24h: number;
+        low24h: number;
+        volume24h: number;
+      } | null;
+    };
+    return data.quote ?? null;
+  } catch {
+    return null;
+  }
+}
+

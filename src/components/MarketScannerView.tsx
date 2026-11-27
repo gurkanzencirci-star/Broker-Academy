@@ -155,10 +155,10 @@ export const MarketScannerView: React.FC<MarketScannerViewProps> = ({
       {/* Photographic Quant Scanner Hero Banner */}
       <div className="media-hero-dark relative rounded-2xl overflow-hidden border border-[#2B3139] min-h-[168px] flex items-end shadow-lg">
         <img
-          src={APP_IMAGES.quantDesk}
+          src={APP_IMAGES.marketScannerWall}
           alt="Canlı Teknik Piyasa Tarayıcısı"
           referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-50"
+          className="absolute inset-0 w-full h-full object-cover opacity-55"
         />
         <div className="hero-scrim absolute inset-0 bg-gradient-to-r from-[#0B0E11]/95 via-[#0B0E11]/82 to-[#0B0E11]/45" />
         <div className="relative z-10 w-full p-5 sm:p-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">

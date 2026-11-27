@@ -44,8 +44,8 @@ interface AcademyViewProps {
 }
 
 const UNIT_IMAGES = [
-  APP_IMAGES.academyStudio,
-  APP_IMAGES.splashFloor,
+  APP_IMAGES.academyHero,
+  APP_IMAGES.marketScannerWall,
   APP_IMAGES.quantDesk,
   APP_IMAGES.optionsDesk,
   APP_IMAGES.macroCentralBank,
@@ -55,7 +55,7 @@ const UNIT_IMAGES = [
   APP_IMAGES.ipoGong,
   APP_IMAGES.backtestLab,
   APP_IMAGES.copyTradeDesk,
-  APP_IMAGES.academyHero,
+  APP_IMAGES.researchDesk,
 ];
 
 // Winding Duolingo S-curve horizontal offsets (in px from center)
@@ -324,7 +324,7 @@ export const AcademyView: React.FC<AcademyViewProps> = ({ engine }) => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
         {(
           [
-            { id: 'path', labelTr: 'Duolingo Ders Yolu', labelEn: 'Duolingo Skill Tree', sub: `${state.completedModules.length}/120`, icon: GraduationCap },
+            { id: 'path', labelTr: 'Ders Yolu', labelEn: 'Learning Path', sub: `${state.completedModules.length}/120`, icon: GraduationCap },
             { id: 'patterns', labelTr: 'Mum Formasyonları', labelEn: 'Candlestick Quiz', sub: `${CHART_PATTERN_CHALLENGES.length}`, icon: CandlestickChart },
             { id: 'glossary', labelTr: 'Finans Sözlüğü', labelEn: 'Finance Glossary', sub: `${GLOSSARY_TERMS.length}`, icon: BookOpen },
             { id: 'flashcards', labelTr: 'Hafıza Kartları', labelEn: 'Flashcards', sub: t('Hızlı Tekrar', 'Quick Drill'), icon: Sparkles },

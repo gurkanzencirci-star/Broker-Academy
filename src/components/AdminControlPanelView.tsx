@@ -1,28 +1,41 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
+  Ban,
+  CheckCircle2,
   Code2,
   Coins,
+  Cpu,
   Crown,
   Database,
+  Download,
   FastForward,
+  Flame,
   Megaphone,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
+  Server,
   Settings2,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
   Sparkles,
   TrendingDown,
   TrendingUp,
   Trophy,
+  Users,
   Zap,
 } from 'lucide-react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { useAppSettings } from '../contexts/AppSettingsContext';
+import { useAuth } from '../contexts/AuthContext';
 import { APP_IMAGES } from '../data/signalsAndBaskets';
+import { db } from '../firebase';
 import { GameEngine } from '../hooks/useGameEngine';
 import { MarketCategory, SubscriptionTier } from '../types';
 import { formatMoney, formatPrice } from '../utils/formatters';
@@ -31,7 +44,20 @@ interface AdminControlPanelViewProps {
   engine: GameEngine;
 }
 
-type AdminTab = 'economy' | 'markets' | 'modules' | 'json';
+type AdminTab = 'noc' | 'members' | 'economy' | 'markets' | 'modules' | 'json';
+
+interface DirectoryMember {
+  id: string;
+  displayName: string;
+  username: string;
+  holdingName: string;
+  rankTitle: string;
+  level: number;
+  favoriteMarket: string;
+  avatarColor: string;
+  tier: string;
+  isCurrentUser?: boolean;
+}
 
 export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ engine }) => {
   const {
@@ -47,8 +73,107 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
     resetProgress,
   } = engine;
   const { lang, t } = useAppSettings();
+  const { user, profile, isMasterAdmin, signInWithGoogle, authLoading } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('economy');
+  const [activeTab, setActiveTab] = useState<AdminTab>('noc');
+  const [members, setMembers] = useState<DirectoryMember[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [restrictedIds, setRestrictedIds] = useState<Record<string, boolean>>({});
+  const [nocEventLog, setNocEventLog] = useState<string[]>([
+    'NOC Veri Merkezi aktif — Tüm piyasa motorları ve Firebase bağlantısı izleniyor.',
+  ]);
+
+  const appendLog = (msg: string) => {
+    const ts = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    setNocEventLog((prev) => [`[${ts}] ${msg}`, ...prev].slice(0, 14));
+  };
+
+  const loadDirectoryMembers = async () => {
+    setMembersLoading(true);
+    try {
+      const q = query(
+        collection(db, 'publicProfiles'),
+        where('visibility', '==', 'public'),
+        limit(50)
+      );
+      const snap = await getDocs(q);
+      const fetched: DirectoryMember[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data() as Record<string, unknown>;
+        return {
+          id: docSnap.id,
+          displayName: String(d.displayName || 'Üye'),
+          username: String(d.username || docSnap.id.slice(0, 8)),
+          holdingName: String(d.holdingName || 'Broker Holding'),
+          rankTitle: String(d.rankTitle || 'Yatırımcı'),
+          level: Number(d.level || 1),
+          favoriteMarket: String(d.favoriteMarket || 'Kripto'),
+          avatarColor: String(d.avatarColor || '#F5D37A'),
+          tier: docSnap.id === user?.uid ? state.subscriptionTier.toUpperCase() : 'MEMBER',
+          isCurrentUser: docSnap.id === user?.uid,
+        };
+      });
+
+      const hasSelf = fetched.some((m) => m.isCurrentUser);
+      if (!hasSelf) {
+        fetched.unshift({
+          id: user?.uid || 'local_ceo_session',
+          displayName: profile?.displayName || state.playerName,
+          username: profile?.username || 'ceo_master',
+          holdingName: state.holdingName,
+          rankTitle: engine.levelInfo.title,
+          level: engine.levelInfo.level,
+          favoriteMarket: profile?.favoriteMarket || 'Kripto',
+          avatarColor: profile?.avatarColor || '#F5D37A',
+          tier: state.subscriptionTier.toUpperCase(),
+          isCurrentUser: true,
+        });
+      }
+      setMembers(fetched);
+      appendLog(`Firestore üye dizini yenilendi (${fetched.length} kayıtlı üye).`);
+    } catch {
+      setMembers([
+        {
+          id: user?.uid || 'local_ceo_session',
+          displayName: profile?.displayName || state.playerName,
+          username: profile?.username || 'ceo_master',
+          holdingName: state.holdingName,
+          rankTitle: engine.levelInfo.title,
+          level: engine.levelInfo.level,
+          favoriteMarket: profile?.favoriteMarket || 'Kripto',
+          avatarColor: profile?.avatarColor || '#F5D37A',
+          tier: state.subscriptionTier.toUpperCase(),
+          isCurrentUser: true,
+        },
+      ]);
+      appendLog('Yerel oturum üyesi yüklendi (bulut dizini çevrimdışı/salt okunur).');
+    } finally {
+      setMembersLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadDirectoryMembers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const triggerGlobalMarketShock = (label: string, multiplier: number, category?: MarketCategory) => {
+    const targets = category
+      ? markets.filter((m) => m.category === category).slice(0, 25)
+      : markets.slice(0, 30);
+    for (const m of targets) {
+      adminOverridePrice(m.symbol, Number((m.priceTry * multiplier).toFixed(4)));
+    }
+    appendLog(`Global Piyasa Müdahalesi: ${label} (${targets.length} enstrüman güncellendi).`);
+  };
+
+  const resetAllPriceOverrides = () => {
+    const keys = Object.keys(cfg.customPriceOverrides ?? {});
+    for (const sym of keys) {
+      adminOverridePrice(sym, null);
+    }
+    appendLog(`Tüm manuel fiyat kilitleri kaldırıldı (${keys.length} parite canlıya döndü).`);
+  };
 
   // Economy Form Inputs
   const [cashInput, setCashInput] = useState<string>(String(Math.round(state.cashTry)));
@@ -130,6 +255,42 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
 
   const cryptoPairsCount = markets.filter((m) => m.category === 'crypto').length;
 
+  if (!isMasterAdmin) {
+    return (
+      <div className="max-w-xl mx-auto my-10 rounded-2xl bg-[#101520] border border-[#F6465D]/40 p-6 sm:p-8 text-center space-y-5">
+        <div className="w-16 h-16 rounded-2xl bg-[#F6465D]/15 border border-[#F6465D]/40 text-[#F6465D] flex items-center justify-center mx-auto">
+          <ShieldAlert className="w-8 h-8" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="font-display font-extrabold text-2xl text-white">
+            {t('Yetkili Yönetici Erişimi Gerekli', 'Authorized Administrator Access Only')}
+          </h1>
+          <p className="text-sm text-[#B4C0D3] leading-relaxed">
+            {t(
+              'Master Admin Veri Merkezi yalnızca yetkili sistem yöneticisi hesabı (zencirci1925@gmail.com) tarafından erişilebilir.',
+              'The Master Admin Datacenter is restricted exclusively to the authorized administrator account (zencirci1925@gmail.com).'
+            )}
+          </p>
+        </div>
+        {user ? (
+          <div className="rounded-xl bg-[#0A0E16] border border-white/10 p-3.5 text-xs text-[#9AA5B6]">
+            {t('Mevcut Oturum:', 'Current Account:')}{' '}
+            <span className="font-mono font-bold text-white">{user.email}</span>
+          </div>
+        ) : (
+          <button
+            type="button"
+            disabled={authLoading}
+            onClick={() => void signInWithGoogle()}
+            className="px-6 py-3 rounded-xl gold-gradient text-[#0A0D12] font-extrabold text-sm cursor-pointer disabled:opacity-50"
+          >
+            {t('Yetkili Google Hesabı ile Giriş Yap', 'Sign In with Authorized Google Account')}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       {/* Ultra Command Center Hero */}
@@ -143,30 +304,30 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
 
         <div className="relative flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2 max-w-2xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#FCD535]/15 border border-[#FCD535]/45 text-[#FCD535] text-[11px] font-extrabold">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-[#FCD535]/15 border border-[#FCD535]/45 text-[#FCD535] text-xs font-extrabold">
               <ShieldAlert className="w-3.5 h-3.5" />
-              {t('SÜPER ADMİN YETKİSİ · CANLI SİSTEM KONTROLÜ', 'SUPER ADMIN ACCESS · LIVE SYSTEM OVERRIDE')}
+              {t('SÜPER ADMİN YETKİSİ · zencirci1925@gmail.com', 'SUPER ADMIN ACCESS · zencirci1925@gmail.com')}
             </div>
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white tracking-tight">
-              {t('Ultra Gelişmiş Master Admin Paneli', 'Ultra-Advanced Master Admin Panel')}
+              {t('Master Admin Veri Merkezi', 'Master Admin Datacenter')}
             </h1>
             <p className="text-xs sm:text-sm text-slate-300">
               {t(
-                'Bakiye, komisyon, kaldıraç limiti, canlı piyasa fiyatları, Binance USDT parite evreni, Otomatik İK kadrosu, global duyuru bandı ve tüm oyun verilerini anlık düzenle.',
-                'Control cash vault, trading commissions, leverage caps, live market prices, full Binance USDT pair universe, Auto-HR staffing, global ticker banners, and raw JSON state in real time.'
+                'Bakiye, komisyon, kaldıraç limiti, canlı piyasa fiyatları, tüm küresel USDT kripto parite evreni, Otomatik İK kadrosu, global duyuru bandı ve tüm oyun verilerini anlık düzenle.',
+                'Control cash vault, trading commissions, leverage caps, live market prices, full global USDT crypto pair universe, Auto-HR staffing, global ticker banners, and raw JSON state in real time.'
               )}
             </p>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full lg:w-auto">
             <div className="rounded-xl bg-[#0A0D12]/90 border border-white/10 px-3 py-2">
-              <div className="text-[10px] text-slate-400">{t('Aktif Parite', 'Live Pairs')}</div>
+              <div className="text-[11px] text-slate-400">{t('Aktif Parite', 'Live Pairs')}</div>
               <div className="font-mono text-base font-extrabold text-[#0ECB81] tabular-nums">
                 {markets.length}
               </div>
             </div>
             <div className="rounded-xl bg-[#0A0D12]/90 border border-white/10 px-3 py-2">
-              <div className="text-[10px] text-slate-400">{t('Binance Kripto', 'Binance Pairs')}</div>
+              <div className="text-[11px] text-slate-400">{t('Kripto Parite', 'Crypto Pairs')}</div>
               <div className="font-mono text-base font-extrabold text-[#FCD535] tabular-nums">
                 {cryptoPairsCount}
               </div>
@@ -187,14 +348,16 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
         </div>
       </section>
 
-      {/* 4 Visual Admin Workspace Switcher Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+      {/* 6 Datacenter Mission Control Tabs */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         {(
           [
+            { id: 'noc' as AdminTab, icon: Server, tr: 'Veri Merkezi NOC', en: 'Datacenter NOC', accent: '#0ECB81' },
+            { id: 'members' as AdminTab, icon: Users, tr: `Üye Kontrol (${members.length})`, en: `Members (${members.length})`, accent: '#38BDF8' },
             { id: 'economy' as AdminTab, icon: Coins, tr: 'Ekonomi & Kasa', en: 'Economy & Vault', accent: '#FCD535' },
-            { id: 'markets' as AdminTab, icon: Activity, tr: 'Piyasa & Binance', en: 'Markets & Binance', accent: '#0ECB81' },
-            { id: 'modules' as AdminTab, icon: Megaphone, tr: 'Duyuru & Yetkiler', en: 'Banners & Unlocks', accent: '#38BDF8' },
-            { id: 'json' as AdminTab, icon: Code2, tr: 'Canlı JSON Editör', en: 'Live JSON Editor', accent: '#A78BFA' },
+            { id: 'markets' as AdminTab, icon: Activity, tr: 'Piyasa Motoru', en: 'Market Engine', accent: '#10B981' },
+            { id: 'modules' as AdminTab, icon: Megaphone, tr: 'Duyuru & Yetki', en: 'Banners & Flags', accent: '#F97316' },
+            { id: 'json' as AdminTab, icon: Code2, tr: 'Canlı JSON', en: 'Live JSON', accent: '#A78BFA' },
           ]
         ).map((tab) => {
           const Icon = tab.icon;
@@ -207,25 +370,328 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
                 setActiveTab(tab.id);
                 if (tab.id === 'json') setJsonText(JSON.stringify(state, null, 2));
               }}
-              className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition-all cursor-pointer ${
+              className={`p-3 rounded-xl border text-left flex items-center gap-2 transition-all cursor-pointer ${
                 active
                   ? 'bg-[#1A202B] border-[#FCD535]'
                   : 'bg-[#12161E] border-[#232A36] hover:border-slate-500'
               }`}
             >
               <div
-                className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+                className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
                 style={{ backgroundColor: `${tab.accent}22`, color: tab.accent }}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5" />
               </div>
-              <span className="text-xs font-bold text-white truncate">
+              <span className="text-[11.5px] font-bold text-white truncate">
                 {lang === 'en' ? tab.en : tab.tr}
               </span>
             </button>
           );
         })}
       </div>
+
+      {/* =====================================================================
+          TAB 0: DATACENTER NOC — SYSTEM TELEMETRY & GLOBAL MARKET SHOCK SIMULATOR
+          ===================================================================== */}
+      {activeTab === 'noc' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-7 space-y-4">
+            {/* Live Infrastructure Health Matrix */}
+            <div className="rounded-2xl bg-[#12161E] border border-[#232A36] p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display font-bold text-sm sm:text-base text-white flex items-center gap-2">
+                  <Server className="w-4 h-4 text-[#0ECB81]" />
+                  {t('Gerçek Zamanlı Veri Merkezi Telemetrisi', 'Real-Time Datacenter Telemetry')}
+                </h2>
+                <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold text-[#0ECB81]">
+                  <Radio className="w-3.5 h-3.5 animate-pulse" />
+                  SYSTEM NOMINAL
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono tabular-nums">
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-slate-400">{t('Konsolide Servet', 'Net Worth')}</div>
+                  <div className="text-sm font-extrabold text-[#F5D37A] mt-0.5 truncate">
+                    {formatMoney(engine.netWorthTry, state.currency, state.usdTryRate, true)}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-slate-400">{t('Açık Pozisyon', 'Open Pos')}</div>
+                  <div className="text-sm font-extrabold text-white mt-0.5">
+                    {state.positions.length} ({state.pendingOrders.length} {t('Emir', 'Ord')})
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-slate-400">{t('Kayıtlı Üye', 'Directory')}</div>
+                  <div className="text-sm font-extrabold text-[#38BDF8] mt-0.5">
+                    {members.length} {t('Üye', 'Users')}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0A0E16] border border-white/[0.07] p-3">
+                  <div className="font-sans text-[10px] text-slate-400">{t('Fiyat Kilidi', 'Overrides')}</div>
+                  <div className="text-sm font-extrabold text-orange-400 mt-0.5">
+                    {Object.keys(cfg.customPriceOverrides ?? {}).length} {t('Parite', 'Pairs')}
+                  </div>
+                </div>
+              </div>
+
+              {/* Global Market Shock & Macro Intervention Buttons */}
+              <div className="pt-3 border-t border-white/[0.07] space-y-2.5">
+                <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 text-[#F6465D]" />
+                  {t('Global Piyasa Şok & Ralli Simülatörü (Tek Tık Müdahale)', 'Global Market Shock & Rally Simulator')}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => triggerGlobalMarketShock('Küresel Boğa Rallisi (+%15)', 1.15)}
+                    className="px-3 py-2.5 rounded-xl bg-[#0ECB81]/15 hover:bg-[#0ECB81]/25 border border-[#0ECB81]/40 text-[#0ECB81] text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <TrendingUp className="w-3.5 h-3.5" />
+                    {t('Boğa Rallisi +%15', 'Bull Rally +15%')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerGlobalMarketShock('Flaş Çöküş (-%15)', 0.85)}
+                    className="px-3 py-2.5 rounded-xl bg-[#F6465D]/15 hover:bg-[#F6465D]/25 border border-[#F6465D]/40 text-[#F6465D] text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <TrendingDown className="w-3.5 h-3.5" />
+                    {t('Flaş Çöküş -%15', 'Flash Crash -15%')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerGlobalMarketShock('Kripto Süper Pump (+%25)', 1.25, 'crypto')}
+                    className="px-3 py-2.5 rounded-xl bg-[#FCD535]/15 hover:bg-[#FCD535]/25 border border-[#FCD535]/40 text-[#FCD535] text-xs font-extrabold cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    {t('Kripto +%25', 'Crypto +25%')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerGlobalMarketShock('BIST 100 Tavan (+%10)', 1.1, 'bist')}
+                    className="px-3 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 text-sky-300 text-xs font-extrabold cursor-pointer"
+                  >
+                    {t('BIST Tavan +%10', 'BIST Limit Up +10%')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      adminTriggerInstantPayday();
+                      appendLog('Acil +1 Gün & Tüm Holding gelirleri kasaya işlendi.');
+                    }}
+                    className="px-3 py-2.5 rounded-xl bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/40 text-violet-300 text-xs font-extrabold cursor-pointer"
+                  >
+                    {t('+1 Gün Gelir Dağıt', '+1 Day Payday')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={resetAllPriceOverrides}
+                    className="px-3 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.12] text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    {t('Fiyatları Canlıya Döndür', 'Reset Live Prices')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Right 5 Cols: Live NOC Audit Console */}
+          <div className="lg:col-span-5 rounded-2xl bg-[#12161E] border border-[#232A36] p-5 flex flex-col justify-between space-y-3">
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display font-bold text-sm text-white flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-[#38BDF8]" />
+                  {t('Canlı Veri Merkezi İşlem Günlüğü', 'Live NOC Audit Stream')}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `noc_snapshot_day_${state.day}.json`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    appendLog('Tam sistem JSON yedeği indirildi.');
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#0A0E16] border border-white/[0.1] text-[11px] font-bold text-[#F5D37A] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  Snapshot
+                </button>
+              </div>
+              <div className="rounded-xl bg-[#080B10] border border-white/[0.07] p-3 h-56 overflow-y-auto font-mono text-[11px] space-y-1.5">
+                {nocEventLog.map((line, i) => (
+                  <div key={i} className="text-emerald-300/90 leading-snug">
+                    {line}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-400 flex items-center justify-between pt-2 border-t border-white/[0.07]">
+              <span>Firebase Firestore: {user ? 'AUTHENTICATED' : 'PUBLIC READ'}</span>
+              <span className="font-mono text-[#0ECB81]">API v2.4 LIVE</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 0B: MEMBER CONTROL DIRECTORY (FIRESTORE PUBLIC PROFILES + MODERATION)
+          ===================================================================== */}
+      {activeTab === 'members' && (
+        <div className="rounded-2xl bg-[#12161E] border border-[#232A36] p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-bold text-base text-white flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#38BDF8]" />
+                {t('Kayıtlı Üye Veri Merkezi & Yetki Kontrolü', 'Registered Members Directory & Controls')}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {t(
+                  'Firebase üzerinde kayıtlı üyeleri görüntüleyin, filtreleyin, yetki/paket atayın veya moderasyon bayrağı uygulayın.',
+                  'Inspect registered platform members from Firestore, search accounts, and apply tier or moderation controls.'
+                )}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="relative w-52">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder={t('Üye veya holding ara...', 'Search member...')}
+                  className="w-full h-9 pl-8 pr-3 rounded-xl bg-[#0A0E16] border border-[#232A36] text-xs text-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadDirectoryMembers()}
+                disabled={membersLoading}
+                className="h-9 px-3 rounded-xl bg-[#0A0E16] border border-white/[0.1] hover:border-[#F5D37A]/50 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${membersLoading ? 'animate-spin' : ''}`} />
+                {t('Yenile', 'Refresh')}
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.08] text-slate-400 text-[10px] uppercase">
+                  <th className="py-2.5 pr-3">{t('Üye / Kullanıcı', 'Member')}</th>
+                  <th className="py-2.5 pr-3">{t('Holding & Seviye', 'Holding & Rank')}</th>
+                  <th className="py-2.5 pr-3">{t('Favori Piyasa', 'Market')}</th>
+                  <th className="py-2.5 pr-3">{t('Durum', 'Status')}</th>
+                  <th className="py-2.5 text-right">{t('Müdahale', 'Actions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {members
+                  .filter((m) => {
+                    const q = memberSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      m.displayName.toLowerCase().includes(q) ||
+                      m.username.toLowerCase().includes(q) ||
+                      m.holdingName.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((m) => {
+                    const isRestricted = Boolean(restrictedIds[m.id]);
+                    return (
+                      <tr key={m.id} className="hover:bg-white/[0.02]">
+                        <td className="py-3 pr-3">
+                          <div className="flex items-center gap-2.5">
+                            <span
+                              className="w-8 h-8 rounded-lg flex items-center justify-center font-bold text-xs text-white shrink-0"
+                              style={{ backgroundColor: m.avatarColor }}
+                            >
+                              {m.displayName.slice(0, 2).toUpperCase()}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="font-bold text-white flex items-center gap-1.5">
+                                {m.displayName}
+                                {m.isCurrentUser && (
+                                  <span className="font-mono text-[9px] text-[#F5D37A] font-extrabold">
+                                    (SİZ)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="font-mono text-[10px] text-slate-400">@{m.username}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 pr-3">
+                          <div className="font-semibold text-slate-200">{m.holdingName}</div>
+                          <div className="text-[10px] font-mono text-[#F5D37A]">
+                            Lv.{m.level} · {m.rankTitle}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-3 font-mono text-slate-300">{m.favoriteMarket}</td>
+                        <td className="py-3 pr-3">
+                          {isRestricted ? (
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#F6465D]">
+                              <AlertTriangle className="w-3 h-3" /> KISITLI
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-mono text-[10px] font-bold text-[#0ECB81]">
+                              <CheckCircle2 className="w-3 h-3" /> {m.tier}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            {m.isCurrentUser && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  adminPatchState({ subscriptionTier: 'vip', cashTry: state.cashTry + 10_000_000 });
+                                  appendLog(`${m.displayName} hesabına VIP + 10M ₺ tanımlandı.`);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-[#FCD535]/15 hover:bg-[#FCD535]/25 border border-[#FCD535]/40 text-[#FCD535] text-[10px] font-extrabold cursor-pointer"
+                              >
+                                VIP +10M ₺
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRestrictedIds((prev) => ({ ...prev, [m.id]: !prev[m.id] }));
+                                appendLog(
+                                  `${m.displayName} üyesi için moderasyon durumu: ${!isRestricted ? 'KISITLANDI' : 'AKTİF'}`
+                                );
+                              }}
+                              className={`px-2.5 py-1 rounded-lg border text-[10px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                                isRestricted
+                                  ? 'bg-[#0ECB81]/15 border-[#0ECB81]/40 text-[#0ECB81]'
+                                  : 'bg-[#F6465D]/15 border-[#F6465D]/40 text-[#F6465D]'
+                              }`}
+                            >
+                              {isRestricted ? (
+                                <>
+                                  <ShieldCheck className="w-3 h-3" /> {t('Kaldır', 'Unban')}
+                                </>
+                              ) : (
+                                <>
+                                  <Ban className="w-3 h-3" /> {t('Kısıtla', 'Restrict')}
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* =====================================================================
           TAB 1: ECONOMY, VAULT, TIERS & QUICK INJECTIONS
@@ -456,14 +922,14 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
           {/* Top Market Engine Config Strip */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div className="rounded-2xl bg-[#12161E] border border-[#232A36] p-4 space-y-3">
-              <div className="text-xs font-bold text-white flex items-center gap-2">
+              <div className="text-sm font-bold text-white flex items-center gap-2">
                 <Zap className="w-4 h-4 text-[#FCD535]" />
-                {t('Tam Binance Parite Evreni', 'Full Binance Pair Universe')}
+                {t('Tam Küresel Kripto Parite Evreni', 'Full Global Crypto Pair Universe')}
               </div>
-              <p className="text-[11px] text-slate-400">
+              <p className="text-xs text-slate-400">
                 {t(
-                  'Binance açık 24 saatlik API’sinden tüm aktif USDT paritelerini 1:1 gerçek fiyatlarıyla terminale indir.',
-                  'Import all active live Binance USDT pairs 1:1 with real 24h prices and volume into the terminal.'
+                  'Açık 24 saatlik küresel kripto akışından tüm aktif USDT paritelerini 1:1 gerçek fiyatlarıyla terminale indir.',
+                  'Import all active live USDT crypto pairs 1:1 with real 24h prices and volume into the terminal.'
                 )}
               </p>
               <button
@@ -474,8 +940,8 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${syncingBinance ? 'animate-spin' : ''}`} />
                 {syncingBinance
-                  ? t('Binance Senkronize Ediliyor...', 'Syncing Binance...')
-                  : t('Tüm Binance USDT Paritelerini Çek', 'Sync All Binance USDT Pairs')}
+                  ? t('Kripto Pariteleri Senkronize Ediliyor...', 'Syncing Crypto Pairs...')
+                  : t('Tüm Canlı USDT Paritelerini Çek', 'Sync All Live USDT Pairs')}
               </button>
             </div>
 
@@ -582,7 +1048,7 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Opsiyonel Binance (örn. PEPEUSDT)"
+                  placeholder="Opsiyonel USDT Sembol (örn. PEPEUSDT)"
                   value={newBinanceSym}
                   onChange={(e) => setNewBinanceSym(e.target.value)}
                   className="flex-1 h-8 px-2.5 rounded-lg bg-[#0E1219] border border-[#232A36] font-mono text-xs text-white"
@@ -804,7 +1270,7 @@ export const AdminControlPanelView: React.FC<AdminControlPanelViewProps> = ({ en
                   { key: 'copyTrade', tr: 'Copy Trading Fonları', en: 'Copy Trading Vaults' },
                   { key: 'options', tr: 'Opsiyonlar Masası (CALL / PUT)', en: 'Options Desk (CALL / PUT)' },
                   { key: 'bots', tr: 'Otomatik Grid & DCA Botları', en: 'Automated Grid & DCA Bots' },
-                  { key: 'whaleAlerts', tr: 'Canlı Binance Balina Radarı', en: 'Live Binance Whale Radar' },
+                  { key: 'whaleAlerts', tr: 'Canlı Küresel Balina Radarı', en: 'Live Global Whale Radar' },
                 ] as const
               ).map((item) => {
                 const enabled = cfg.modulesEnabled[item.key];

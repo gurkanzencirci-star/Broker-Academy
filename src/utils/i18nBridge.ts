@@ -113,11 +113,11 @@ const EXACT_PHRASES: [string, string][] = [
   ['Kullanım Koşulları', 'Terms of Use'],
   ['Gizlilik & KVKK', 'Privacy Policy'],
   ['Canlı Veri Akışı', 'Live Market Feed'],
-  ['Canlı Binance', 'Live Binance'],
+  ['Canlı Akış', 'Live Feed'],
   ['Şirket Hattı', 'Executive Line'],
   ['Mesajı Aç', 'Open Message'],
   ['Şirket Yönetici Mesajları & Bilanço', 'Executive Messages & Balance Sheet'],
-  ['Canlı Binance Balina & İşlem Bildirimleri', 'Live Whale & Trade Notifications'],
+  ['Canlı Balina & İşlem Bildirimleri', 'Live Whale & Trade Notifications'],
   ['Ses Efektleri Açık', 'Sound Effects On'],
   ['Ses Efektleri Kapalı', 'Sound Effects Off'],
   ['Gelişmiş Profil & Hesap Yönetimi', 'Advanced Profile & Account'],
@@ -451,7 +451,7 @@ const SEGMENT_REPLACEMENTS: [RegExp, string][] = [
   ],
   [
     /Yapılandırılmış 120 derslik müfredat, 200\+ formasyonlu interaktif grafik antrenmanı, 165\+ terim sözlüğü, canlı haber odası ve gerçek piyasa verili topluluk forumu\./g,
-    'Structured 120-lesson Duolingo-style path, 200+ chart pattern drills, 165+ financial glossary, live newsroom, and community desk.',
+    'Structured 120-lesson learning path, 200+ chart pattern drills, 165+ financial glossary, live newsroom, and community desk.',
   ],
   [
     /Maaşlı trader'larına sermaye tahsis et, yüksek verimli ASIC & AI GPU çiftliklerinden pasif gelir üret, asistanından günlük bilanço raporları al\./g,

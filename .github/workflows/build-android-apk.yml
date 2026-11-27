@@ -1,0 +1,84 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build FinansPro Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web bundle (Vite + PWA)
+        run: npm run build
+
+      - name: Add and sync Capacitor Android project
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Apply BrokerAcademy launcher icons
+        run: |
+          if command -v convert >/dev/null 2>&1 && [ -f "public/pwa-512x512.png" ]; then
+            for spec in "mdpi:48:108" "hdpi:72:162" "xhdpi:96:216" "xxhdpi:144:324" "xxxhdpi:192:432"; do
+              IFS=':' read -r DENSITY SIZE FG_SIZE <<< "$spec"
+              DIR="android/app/src/main/res/mipmap-${DENSITY}"
+              if [ -d "$DIR" ]; then
+                convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher.png"
+                convert public/pwa-512x512.png -resize "${SIZE}x${SIZE}" "$DIR/ic_launcher_round.png"
+                if [ -f "public/pwa-maskable-512x512.png" ]; then
+                  convert public/pwa-maskable-512x512.png -resize "${FG_SIZE}x${FG_SIZE}" "$DIR/ic_launcher_foreground.png"
+                fi
+              fi
+            done
+          fi
+
+      - name: Build installable Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/BrokerAcademy.apk
+          ls -lh release-apk/BrokerAcademy.apk
+
+      - name: Upload BrokerAcademy.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BrokerAcademy-Android-APK
+          path: release-apk/BrokerAcademy.apk
+          retention-days: 30
+
+      - name: Summary
+        run: |
+          echo "### BrokerAcademy Android APK Hazır" >> $GITHUB_STEP_SUMMARY
+          echo "Yukarıdaki **Artifacts** bölümünden **BrokerAcademy-Android-APK** dosyasını indirip Android telefonunuza doğrudan kurabilirsiniz." >> $GITHUB_STEP_SUMMARY

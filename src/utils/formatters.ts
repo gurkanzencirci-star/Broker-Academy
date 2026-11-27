@@ -74,9 +74,11 @@ export function formatMoney(
   usdTryRate = 38.5,
   compact = false
 ): string {
+  const safeAmount = Number.isFinite(amountTry) ? amountTry : 0;
+  const safeRate = Number.isFinite(usdTryRate) && usdTryRate > 0 ? usdTryRate : 38.5;
   const lang = getActiveLocaleLang();
   const isEn = lang === 'en';
-  const val = currency === 'USD' ? amountTry / Math.max(1, usdTryRate) : amountTry;
+  const val = currency === 'USD' ? safeAmount / Math.max(1, safeRate) : safeAmount;
   const symbol = currency === 'USD' ? '$' : '₺';
   const abs = Math.abs(val);
   const sign = val < 0 ? '-' : '';
@@ -112,9 +114,11 @@ export function formatPrice(
   currency: CurrencyDisplay = 'TRY',
   usdTryRate = 38.5
 ): string {
+  const safePrice = Number.isFinite(priceTry) ? priceTry : 0;
+  const safeRate = Number.isFinite(usdTryRate) && usdTryRate > 0 ? usdTryRate : 38.5;
   const lang = getActiveLocaleLang();
   const isEn = lang === 'en';
-  const val = currency === 'USD' ? priceTry / Math.max(1, usdTryRate) : priceTry;
+  const val = currency === 'USD' ? safePrice / Math.max(1, safeRate) : safePrice;
   const abs = Math.abs(val);
 
   let decimals = 2;
@@ -144,12 +148,13 @@ export function formatInstrumentPrice(
 }
 
 export function formatPct(val: number, showSign = true): string {
+  const safeVal = Number.isFinite(val) ? val : 0;
   const lang = getActiveLocaleLang();
-  const sign = showSign && val > 0 ? '+' : '';
+  const sign = showSign && safeVal > 0 ? '+' : '';
   if (lang === 'en') {
-    return `${sign}${val.toFixed(2)}%`;
+    return `${sign}${safeVal.toFixed(2)}%`;
   }
-  return `${sign}%${val.toFixed(2).replace('.', ',')}`;
+  return `${sign}%${safeVal.toFixed(2).replace('.', ',')}`;
 }
 
 /**

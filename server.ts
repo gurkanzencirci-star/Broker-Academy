@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -6,6 +7,32 @@ import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+type WorldEconomyTopic = 'all' | 'stocks' | 'crypto' | 'macro' | 'turkey';
+
+interface WorldEconomyBulletin {
+  id: string;
+  headline: string;
+  summary: string;
+  marketImpact: string;
+  category: 'stocks' | 'crypto' | 'macro' | 'turkey';
+  sentiment: 'Pozitif' | 'Negatif' | 'Nötr';
+  impactLevel: 'Yüksek' | 'Orta' | 'Düşük';
+  affectedSymbols: string[];
+  sourceName: string;
+  sourceUrl?: string;
+  publishedHint: string;
+}
+
+interface WorldEconomyCacheEntry {
+  bulletins: WorldEconomyBulletin[];
+  sources: { title: string; uri: string }[];
+  fetchedAt: number;
+  topic: WorldEconomyTopic;
+}
+
+const worldEconomyCache = new Map<string, WorldEconomyCacheEntry>();
+const WORLD_ECONOMY_TTL_MS = 2 * 60 * 1000;
 
 type NewsCategory = 'bist' | 'crypto' | 'commodity' | 'macro';
 type NewsSentiment = 'Pozitif' | 'Negatif' | 'Nötr';
@@ -59,6 +86,26 @@ const RSS_FEEDS: RssFeedSource[] = [
   {
     name: 'CoinTelegraph TR',
     url: 'https://tr.cointelegraph.com/rss',
+    defaultCategory: 'crypto',
+  },
+  {
+    name: 'Investing Emtia TR',
+    url: 'https://tr.investing.com/rss/news_11.rss',
+    defaultCategory: 'commodity',
+  },
+  {
+    name: 'CNBC Markets',
+    url: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664',
+    defaultCategory: 'macro',
+  },
+  {
+    name: 'Yahoo Finance',
+    url: 'https://finance.yahoo.com/news/rssindex',
+    defaultCategory: 'macro',
+  },
+  {
+    name: 'CoinTelegraph Global',
+    url: 'https://cointelegraph.com/rss',
     defaultCategory: 'crypto',
   },
 ];
@@ -213,7 +260,7 @@ interface LiveQuotesCachePayload {
 
 let quotesCache: LiveQuotesCachePayload | null = null;
 let quotesInFlight: Promise<LiveQuotesCachePayload> | null = null;
-const QUOTES_TTL_MS = 18_000;
+const QUOTES_TTL_MS = 4_000;
 
 interface YahooRawQuote {
   price: number;
@@ -333,7 +380,7 @@ async function fetchAllLiveQuotesInternal(): Promise<LiveQuotesCachePayload> {
         quoteVolume: string;
       }>;
       if (Array.isArray(all) && all.length > 0) {
-        sources.push('Binance Spot/Perp');
+        sources.push('Küresel Kripto Akışı');
         const usdtTryTk = all.find((t) => t.symbol === 'USDTTRY');
         if (usdtTryTk) {
           const parsed = parseFloat(usdtTryTk.lastPrice);
@@ -931,7 +978,7 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
-  // 1:1 Real-Time Global Market Quotes (Binance + Yahoo Finance BIST/US/FX/Commodities/Indices)
+  // 1:1 Real-Time Global Market Quotes (Crypto + Yahoo Finance BIST/US/FX/Commodities/Indices)
   app.get('/api/live-quotes', async (req, res) => {
     try {
       const force = req.query.refresh === '1';
@@ -945,6 +992,44 @@ async function startServer() {
         sources: [],
         fetchedAt: Date.now(),
       });
+    }
+  });
+
+  // Ultra-fast single-symbol real-time quote refresh (BIST, US Stocks, FX, Metals, Indices)
+  app.get('/api/live-quote-one', async (req, res) => {
+    try {
+      const sym = typeof req.query.symbol === 'string' ? req.query.symbol.trim().toUpperCase() : '';
+      if (!sym) {
+        res.json({ quote: null });
+        return;
+      }
+      const usdTry = quotesCache?.usdTry ?? 38.5;
+      const meta = YAHOO_SYMBOL_MAP[sym];
+      if (meta) {
+        const q = await fetchYahooChartQuote(meta.yahoo);
+        if (q && q.price > 0) {
+          const factor = meta.currency === 'USD' ? usdTry : 1;
+          const changePct = q.prevClose > 0 ? ((q.price - q.prevClose) / q.prevClose) * 100 : 0;
+          const entry: LiveQuoteEntry = {
+            symbol: sym,
+            priceTry: q.price * factor,
+            change24h: Number(changePct.toFixed(2)),
+            high24h: q.high * factor,
+            low24h: q.low * factor,
+            volume24h: q.volume * q.price * factor,
+            source: 'yahoo',
+          };
+          if (quotesCache) {
+            quotesCache.quotes[sym] = entry;
+          }
+          res.json({ quote: entry, usdTry, fetchedAt: Date.now() });
+          return;
+        }
+      }
+      const cached = quotesCache?.quotes?.[sym] ?? null;
+      res.json({ quote: cached, usdTry, fetchedAt: Date.now() });
+    } catch {
+      res.json({ quote: null, fetchedAt: Date.now() });
     }
   });
 
@@ -999,10 +1084,283 @@ async function startServer() {
     }
   });
 
+  // Google Search-grounded World Economic Agenda ("Dünya Ekonomik Gündemi") API
+  app.get('/api/world-economy-news', async (req, res) => {
+    const rawTopic = typeof req.query.topic === 'string' ? req.query.topic.trim().toLowerCase() : 'all';
+    const topic: WorldEconomyTopic =
+      rawTopic === 'stocks' || rawTopic === 'crypto' || rawTopic === 'macro' || rawTopic === 'turkey'
+        ? rawTopic
+        : 'all';
+    const lang = req.query.lang === 'en' ? 'en' : 'tr';
+    const force = req.query.refresh === '1';
+    const cacheKey = `${topic}:${lang}`;
+
+    const cached = worldEconomyCache.get(cacheKey);
+    if (!force && cached && Date.now() - cached.fetchedAt < WORLD_ECONOMY_TTL_MS) {
+      res.json({
+        bulletins: cached.bulletins,
+        sources: cached.sources,
+        fetchedAt: cached.fetchedAt,
+        topic: cached.topic,
+        cached: true,
+      });
+      return;
+    }
+
+    try {
+      const [newsPayload, quotesPayload] = await Promise.all([
+        getAggregatedNews(force),
+        getLiveQuotes(false).catch(() => null),
+      ]);
+
+      const mapToWorldCategory = (item: ParsedNewsItem): WorldEconomyBulletin['category'] => {
+        const text = `${item.title} ${item.summary}`.toLowerCase();
+        if (item.category === 'crypto' || /(bitcoin|btc|eth|solana|kripto|crypto|blockchain|altcoin)/i.test(text)) {
+          return 'crypto';
+        }
+        if (
+          item.category === 'bist' ||
+          /(bist|borsa istanbul|tcmb|türkiye|turkiye|tl|thyao|garan|asels|tuprs|ekonomim|bloomberg ht)/i.test(
+            `${text} ${item.source.toLowerCase()}`
+          )
+        ) {
+          return 'turkey';
+        }
+        if (/(nasdaq|s&p|dow|nvidia|nvda|apple|aapl|tesla|tsla|hisse|earnings|stock|equit|wall street)/i.test(text)) {
+          return 'stocks';
+        }
+        return 'macro';
+      };
+
+      const computeImpact = (item: ParsedNewsItem, cat: WorldEconomyBulletin['category']): WorldEconomyBulletin['impactLevel'] => {
+        const text = `${item.title} ${item.summary}`.toLowerCase();
+        if (/(fed|faiz|tcmb|enflasyon|cpi|rekor|çöküş|crash|ralli|surge|etf|savaş|tarife|tariff|karar|gdp)/i.test(text)) {
+          return 'Yüksek';
+        }
+        if (cat === 'crypto' || cat === 'turkey' || item.sentiment !== 'Nötr') return 'Orta';
+        return 'Düşük';
+      };
+
+      const buildMarketImpactText = (
+        cat: WorldEconomyBulletin['category'],
+        sentiment: NewsSentiment,
+        symbols: string[]
+      ): string => {
+        const symList = symbols.slice(0, 3).join(', ') || 'BTC, USDTRY';
+        if (lang === 'en') {
+          if (sentiment === 'Pozitif') {
+            return `Bullish risk appetite is supporting buying momentum across ${symList} with elevated institutional volume.`;
+          }
+          if (sentiment === 'Negatif') {
+            return `Defensive positioning and profit-taking pressure are increasing intraday volatility in ${symList}.`;
+          }
+          return `Traders are closely monitoring liquidity zones and key support/resistance levels across ${symList}.`;
+        }
+        if (sentiment === 'Pozitif') {
+          return `Artan risk iştahı ${symList} tarafında alıcı momentumunu ve kurumsal hacmi destekliyor.`;
+        }
+        if (sentiment === 'Negatif') {
+          return `Temkinli fiyatlama ve kâr realizasyonu ${symList} paritelerinde gün içi volatiliteyi artırıyor.`;
+        }
+        if (cat === 'turkey') {
+          return `Borsa İstanbul ve TL varlıklarda yabancı akışı ile kritik destek-direnç bölgeleri takip ediliyor (${symList}).`;
+        }
+        return `Piyasa oyuncuları ${symList} grafiğinde likidite seviyelerini ve makro katalizörleri fiyatlıyor.`;
+      };
+
+      const formatRelativeHint = (iso: string): string => {
+        const diffMin = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+        if (lang === 'en') {
+          if (diffMin < 60) return `${diffMin}m ago · Live Wire`;
+          const hrs = Math.round(diffMin / 60);
+          return hrs < 24 ? `${hrs}h ago · Live Wire` : 'Today · Global Wire';
+        }
+        if (diffMin < 60) return `${diffMin} dk önce · Canlı Akış`;
+        const hrs = Math.round(diffMin / 60);
+        return hrs < 24 ? `${hrs} sa önce · Canlı Akış` : 'Bugün · Küresel Bülten';
+      };
+
+      const allBulletins: WorldEconomyBulletin[] = newsPayload.items.map((item) => {
+        const cat = mapToWorldCategory(item);
+        const impactLevel = computeImpact(item, cat);
+        const syms =
+          item.relatedSymbols.length > 0
+            ? item.relatedSymbols
+            : cat === 'crypto'
+            ? ['BTC', 'ETH']
+            : cat === 'turkey'
+            ? ['THYAO', 'GARAN', 'USDTRY']
+            : cat === 'stocks'
+            ? ['NVDA', 'AAPL', 'MSFT']
+            : ['USDTRY', 'GAUTRY', 'XAUUSD'];
+
+        return {
+          id: `we_free_${item.id}`,
+          headline: item.title,
+          summary: item.summary,
+          marketImpact: buildMarketImpactText(cat, item.sentiment, syms),
+          category: cat,
+          sentiment: item.sentiment,
+          impactLevel,
+          affectedSymbols: syms,
+          sourceName: item.source,
+          sourceUrl: item.url || undefined,
+          publishedHint: formatRelativeHint(item.publishedAt),
+        };
+      });
+
+      let filtered = topic === 'all' ? allBulletins : allBulletins.filter((b) => b.category === topic);
+      if (filtered.length < 4) {
+        // Supplement with live real-time market pulse bulletins (100% free & always available)
+        const q = quotesPayload?.quotes ?? {};
+        const fx = quotesPayload?.usdTry && quotesPayload.usdTry > 0 ? quotesPayload.usdTry : 38.5;
+        const btc = q['BTC'];
+        const eth = q['ETH'];
+        const thyao = q['THYAO'];
+        const nvda = q['NVDA'];
+        const usdtry = q['USDTRY'];
+        const gautry = q['GAUTRY'];
+        const btcUsd = btc ? btc.priceTry / fx : 92000;
+        const nvdaUsd = nvda ? nvda.priceTry / fx : 130;
+
+        const livePulseBulletins: WorldEconomyBulletin[] = [
+          {
+            id: `pulse_crypto_${Date.now()}`,
+            headline:
+              lang === 'en'
+                ? `Bitcoin trades near $${Math.round(btcUsd).toLocaleString('en-US')} as 24h momentum shifts ${(btc?.change24h ?? 0) >= 0 ? '+' : ''}${(btc?.change24h ?? 1.2).toFixed(2)}%`
+                : `Bitcoin $${Math.round(btcUsd).toLocaleString('tr-TR')} bandında işlem görürken 24s değişim %${(btc?.change24h ?? 1.2).toFixed(2)} seviyesinde`,
+            summary:
+              lang === 'en'
+                ? `Real-time global digital asset liquidity shows active order flow across BTC and ETH (${(eth?.change24h ?? 0.8).toFixed(2)}%). Spot and perpetual spreads remain tight across major venues.`
+                : `Canlı küresel kripto likiditesinde BTC ve ETH (%${(eth?.change24h ?? 0.8).toFixed(2)}) paritelerinde aktif emir akışı öne çıkıyor. Kurumsal hacim kritik kırılım bölgelerinde yoğunlaşıyor.`,
+            marketImpact: buildMarketImpactText('crypto', (btc?.change24h ?? 0) >= 0 ? 'Pozitif' : 'Negatif', ['BTC', 'ETH', 'SOL']),
+            category: 'crypto',
+            sentiment: (btc?.change24h ?? 0) >= 0.3 ? 'Pozitif' : (btc?.change24h ?? 0) <= -0.3 ? 'Negatif' : 'Nötr',
+            impactLevel: 'Yüksek',
+            affectedSymbols: ['BTC', 'ETH', 'SOL'],
+            sourceName: 'Canlı Kripto Veri Akışı',
+            publishedHint: lang === 'en' ? 'Real-Time Quote' : 'Anlık Veri',
+          },
+          {
+            id: `pulse_bist_${Date.now()}`,
+            headline:
+              lang === 'en'
+                ? `Borsa Istanbul blue-chips active: THYAO at ₺${(thyao?.priceTry ?? 310).toFixed(2)} (${(thyao?.change24h ?? 0.5).toFixed(2)}%)`
+                : `Borsa İstanbul lokomotif hisselerinde canlı fiyatlama: THYAO ${(thyao?.priceTry ?? 310).toFixed(2)} ₺ (%${(thyao?.change24h ?? 0.5).toFixed(2)})`,
+            summary:
+              lang === 'en'
+                ? `Aviation, banking, and defense equities lead BIST 100 turnover alongside USD/TRY near ${(usdtry?.priceTry ?? fx).toFixed(2)} TL.`
+                : `Havacılık, bankacılık ve savunma hisseleri BIST 100 işlem hacmine öncülük ederken USD/TRY ${(usdtry?.priceTry ?? fx).toFixed(2)} TL civarında dengeleniyor.`,
+            marketImpact: buildMarketImpactText('turkey', (thyao?.change24h ?? 0) >= 0 ? 'Pozitif' : 'Nötr', ['THYAO', 'GARAN', 'ASELS']),
+            category: 'turkey',
+            sentiment: (thyao?.change24h ?? 0) >= 0.3 ? 'Pozitif' : (thyao?.change24h ?? 0) <= -0.3 ? 'Negatif' : 'Nötr',
+            impactLevel: 'Yüksek',
+            affectedSymbols: ['THYAO', 'GARAN', 'ASELS'],
+            sourceName: 'BIST Canlı Veri Akışı',
+            publishedHint: lang === 'en' ? 'Real-Time Quote' : 'Anlık Veri',
+          },
+          {
+            id: `pulse_stocks_${Date.now()}`,
+            headline:
+              lang === 'en'
+                ? `US Tech & AI Equities Watch: NVDA trading near $${nvdaUsd.toFixed(2)} (${(nvda?.change24h ?? 0.9).toFixed(2)}%)`
+                : `ABD Teknoloji & Yapay Zeka Hisseleri: NVDA $${nvdaUsd.toFixed(2)} (%${(nvda?.change24h ?? 0.9).toFixed(2)}) bandında`,
+            summary:
+              lang === 'en'
+                ? `Semiconductor and mega-cap Nasdaq leaders continue to drive global equity beta and institutional portfolio allocations.`
+                : `Yarı iletken ve büyük ölçekli Nasdaq teknoloji hisseleri küresel hisse senedi risk iştahını ve fon akışlarını yönlendiriyor.`,
+            marketImpact: buildMarketImpactText('stocks', (nvda?.change24h ?? 0) >= 0 ? 'Pozitif' : 'Nötr', ['NVDA', 'AAPL', 'MSFT']),
+            category: 'stocks',
+            sentiment: (nvda?.change24h ?? 0) >= 0.3 ? 'Pozitif' : (nvda?.change24h ?? 0) <= -0.3 ? 'Negatif' : 'Nötr',
+            impactLevel: 'Orta',
+            affectedSymbols: ['NVDA', 'AAPL', 'MSFT'],
+            sourceName: 'Küresel Hisse Veri Akışı',
+            publishedHint: lang === 'en' ? 'Real-Time Quote' : 'Anlık Veri',
+          },
+          {
+            id: `pulse_macro_${Date.now()}`,
+            headline:
+              lang === 'en'
+                ? `Precious Metals & FX Balance: Gram Gold near ₺${Math.round(gautry?.priceTry ?? 3800).toLocaleString('en-US')}, USD/TRY ${(usdtry?.priceTry ?? 38.5).toFixed(2)}`
+                : `Altın ve Döviz Dengesi: Gram Altın ${Math.round(gautry?.priceTry ?? 3800).toLocaleString('tr-TR')} ₺, Dolar/TL ${(usdtry?.priceTry ?? 38.5).toFixed(2)}`,
+            summary:
+              lang === 'en'
+                ? `Central bank interest rate paths, Treasury yields, and safe-haven bullion demand remain the core drivers of macro pricing.`
+                : `Merkez bankalarının faiz patikası, küresel tahvil getirileri ve güvenli liman altın talebi makro fiyatlamaların ana eksenini oluşturuyor.`,
+            marketImpact: buildMarketImpactText('macro', (gautry?.change24h ?? 0) >= 0 ? 'Pozitif' : 'Nötr', ['GAUTRY', 'XAUUSD', 'USDTRY']),
+            category: 'macro',
+            sentiment: (gautry?.change24h ?? 0) >= 0.2 ? 'Pozitif' : 'Nötr',
+            impactLevel: 'Yüksek',
+            affectedSymbols: ['GAUTRY', 'XAUUSD', 'USDTRY'],
+            sourceName: 'Makro & Emtia Akışı',
+            publishedHint: lang === 'en' ? 'Real-Time Quote' : 'Anlık Veri',
+          },
+        ];
+
+        const matchingPulse =
+          topic === 'all' ? livePulseBulletins : livePulseBulletins.filter((p) => p.category === topic);
+        filtered = [...filtered, ...matchingPulse, ...allBulletins].filter(
+          (item, index, arr) => arr.findIndex((x) => x.headline === item.headline) === index
+        );
+      }
+
+      const bulletins = filtered.slice(0, 6);
+      const sourceMap = new Map<string, string>();
+      for (const b of bulletins) {
+        if (b.sourceUrl && !sourceMap.has(b.sourceName)) {
+          sourceMap.set(b.sourceName, b.sourceUrl);
+        }
+      }
+      const sources = Array.from(sourceMap.entries()).map(([title, uri]) => ({ title, uri }));
+
+      const entry: WorldEconomyCacheEntry = {
+        bulletins,
+        sources: sources.slice(0, 8),
+        fetchedAt: Date.now(),
+        topic,
+      };
+      worldEconomyCache.set(cacheKey, entry);
+
+      res.json({
+        ...entry,
+        cached: false,
+      });
+    } catch {
+      res.status(500).json({
+        error:
+          lang === 'en'
+            ? 'Live economic RSS wire could not be loaded right now. Please retry.'
+            : 'Canlı ekonomi bülteni şu an yenilenemedi. Lütfen tekrar deneyin.',
+        code: 'UPSTREAM_ERROR',
+      });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
+    });
+    // Vite 8 still calls transport.connect() inside /@vite/client even when ws: false.
+    // Neutralize the WebSocket connect call while preserving updateStyle/removeStyle/createHotContext.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const transformed = await vite.transformRequest('/@vite/client');
+        if (!transformed) return next();
+        const code = transformed.code.replace(
+          'transport.connect(createHMRHandler(handleMessage));',
+          '/* Vite HMR WebSocket disabled in middleware mode */'
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.send(code);
+      } catch (err) {
+        next(err);
+      }
     });
     app.use(vite.middlewares);
   } else {

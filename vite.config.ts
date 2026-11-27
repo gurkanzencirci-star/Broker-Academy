@@ -15,10 +15,10 @@ export default defineConfig(() => {
         includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
         manifest: {
           id: '/',
-          name: 'Finans İmparatorluğu — Broker & Trading Simülatörü',
-          short_name: 'FinansPro',
+          name: 'BrokerAcademy',
+          short_name: 'BrokerAcademy',
           description:
-            'Canlı küresel kripto, BIST 100, ABD hisseleri ve emtia verileriyle demo borsa, akademi ve holding yönetimi.',
+            'Canlı küresel kripto, BIST 100, ABD hisseleri ve emtia verileriyle profesyonel demo borsa terminali, akademi ve holding yönetimi.',
           theme_color: '#0A0D12',
           background_color: '#0A0D12',
           display: 'standalone',
@@ -49,7 +49,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {

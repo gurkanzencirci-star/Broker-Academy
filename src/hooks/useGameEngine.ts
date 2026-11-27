@@ -35,15 +35,42 @@ import {
   fetchAllLiveQuotes,
   fetchBinanceTickers,
   fetchRealBinanceWhaleTrades,
+  fetchSingleLiveQuote,
+  subscribeLiveCryptoStream,
 } from '../services/binanceService';
 import { generateLiveSignals } from '../data/signalsAndBaskets';
 import { REAL_ESTATE_PROJECTS } from '../data/gameArena';
+import {
+  BROKERAGE_DIRECTORS,
+  BROKERAGE_MANAGERS,
+  LISTING_CANDIDATE_POOL,
+  ZNC_DESKS,
+  ZNC_ESTABLISH_COST_TRY,
+  ZNC_LICENSE_TIERS,
+  calculateZncFinanceMetrics,
+  createInitialZncFinanceState,
+  getDirectorUpgradeCost,
+  getZncDeskUpgradeCost,
+  hydrateZncFinanceState,
+} from '../data/zncFinance';
+import {
+  PRESTIGE_REQUIREMENT_TRY,
+  SKILL_TREE_NODES,
+  calculateSkillBonuses,
+} from '../data/skillTreeAndBosses';
+import { emitGameJuice } from '../utils/gameJuice';
 import {
   ActiveCopyTrade,
   ActiveLoan,
   AdminConfig,
   BadgeDefinition,
   BotTradeFeedItem,
+  BrokerageActivityLog,
+  BrokerageAssetStatus,
+  BrokerageDirectorRole,
+  BrokerageListedAsset,
+  BrokerageManagerId,
+  BrokeragePolicyStance,
   ConsultingContract,
   CorporateMission,
   CurrencyDisplay,
@@ -62,13 +89,17 @@ import {
   IpoStepId,
   IpoUnderwriterTier,
   JournalEntry,
+  KapDisclosureItem,
   LeveragedPosition,
+  SplitActionRecord,
+  LiveFlashCatalyst,
   LoanRequestOptions,
   MarketCategory,
   MarketIpoPosition,
   MarginMode,
   MarketInstrument,
   MarketNotification,
+  NotificationPreferences,
   OptionContract,
   OwnedProject,
   PendingOrder,
@@ -81,6 +112,8 @@ import {
   TradeRecord,
   VaultDeposit,
   VcInvestment,
+  ZncDeskId,
+  ZncFinanceState,
 } from '../types';
 import {
   calculateLevelFromXp,
@@ -98,8 +131,22 @@ export interface ToastMessage {
   title: string;
   detail?: string;
   symbol?: string;
+  senderName?: string;
+  category?: 'mail' | 'znc' | 'trade' | 'whale' | 'system';
+  timestamp?: number;
   tone: 'success' | 'error' | 'gold' | 'info';
 }
+
+export const DEFAULT_NOTIFICATION_PREFS: NotificationPreferences = {
+  whatsappStyle: true,
+  allowExecutiveMail: true,
+  allowZncFinanceReports: true,
+  allowTradeAlerts: true,
+  allowWhaleAlerts: true,
+  popupDurationSec: 7,
+  showPreviewText: true,
+  customSenderTitle: 'ZncFinance & Holding',
+};
 
 function generateInviteCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -190,6 +237,8 @@ function createInitialState(): PlayerState {
     currency: 'TRY',
     dataFeedMode: 'binance',
     subscriptionTier: 'free',
+    appMode: 'lite',
+    adsRemoved: false,
     ownedStoreItems: [],
     dailyStreak: 1,
     lastDailyCheckIn: 0,
@@ -222,6 +271,11 @@ function createInitialState(): PlayerState {
       lastDividendDay: 0,
       publicInvestorsCount: 0,
       analystRating: 'AL',
+      paidInCapitalTry: 10_000_000,
+      autoKapEnabled: true,
+      lastSplitDay: 0,
+      kapAnnouncements: [],
+      splitHistory: [],
     },
     employees: [],
     ownedMiningRigs: {},
@@ -306,6 +360,8 @@ function createInitialState(): PlayerState {
         whaleAlerts: true,
       },
     },
+    zncFinance: createInitialZncFinanceState(),
+    notificationPrefs: { ...DEFAULT_NOTIFICATION_PREFS },
   };
 }
 
@@ -366,6 +422,14 @@ function loadSavedState(): PlayerState {
             }
           : base.adminConfig,
       dataFeedMode: 'binance',
+      zncFinance: hydrateZncFinanceState(parsed.zncFinance),
+      notificationPrefs:
+        parsed.notificationPrefs && typeof parsed.notificationPrefs === 'object'
+          ? {
+              ...DEFAULT_NOTIFICATION_PREFS,
+              ...parsed.notificationPrefs,
+            }
+          : { ...DEFAULT_NOTIFICATION_PREFS },
       ipo:
         parsed.ipo && typeof parsed.ipo === 'object'
           ? {
@@ -376,6 +440,18 @@ function loadSavedState(): PlayerState {
                 : [],
               priceHistory: Array.isArray(parsed.ipo.priceHistory)
                 ? parsed.ipo.priceHistory
+                : [],
+              paidInCapitalTry:
+                typeof parsed.ipo.paidInCapitalTry === 'number' && parsed.ipo.paidInCapitalTry > 0
+                  ? parsed.ipo.paidInCapitalTry
+                  : parsed.ipo.totalShares || base.ipo.totalShares,
+              autoKapEnabled:
+                typeof parsed.ipo.autoKapEnabled === 'boolean' ? parsed.ipo.autoKapEnabled : true,
+              kapAnnouncements: Array.isArray(parsed.ipo.kapAnnouncements)
+                ? parsed.ipo.kapAnnouncements
+                : [],
+              splitHistory: Array.isArray(parsed.ipo.splitHistory)
+                ? parsed.ipo.splitHistory
                 : [],
             }
           : base.ipo,
@@ -478,6 +554,17 @@ function loadSavedState(): PlayerState {
         parsed.subscriptionTier === 'pro' || parsed.subscriptionTier === 'vip'
           ? parsed.subscriptionTier
           : 'free',
+      appMode:
+        (parsed.subscriptionTier === 'pro' || parsed.subscriptionTier === 'vip') &&
+        parsed.appMode === 'pro'
+          ? 'pro'
+          : 'lite',
+      adsRemoved:
+        parsed.adsRemoved === true ||
+        parsed.subscriptionTier === 'pro' ||
+        parsed.subscriptionTier === 'vip' ||
+        (Array.isArray(parsed.ownedStoreItems) &&
+          parsed.ownedStoreItems.includes('pack_remove_ads')),
       dailyStreak: typeof parsed.dailyStreak === 'number' ? parsed.dailyStreak : 1,
       lastDailyCheckIn:
         typeof parsed.lastDailyCheckIn === 'number' ? parsed.lastDailyCheckIn : 0,
@@ -585,14 +672,46 @@ export function useGameEngine() {
       title: string,
       detail?: string,
       tone: ToastMessage['tone'] = 'info',
-      symbol?: string
+      symbol?: string,
+      opts?: { senderName?: string; category?: ToastMessage['category']; force?: boolean }
     ) => {
-      if (!stateRef.current.notificationsEnabled) return;
+      if (!stateRef.current.notificationsEnabled && !opts?.force) return;
+      const prefs = stateRef.current.notificationPrefs ?? DEFAULT_NOTIFICATION_PREFS;
+      const cat = opts?.category ?? (symbol ? 'trade' : 'system');
+      if (!opts?.force) {
+        if (cat === 'trade' && !prefs.allowTradeAlerts && tone !== 'error') return;
+        if (cat === 'whale' && !prefs.allowWhaleAlerts) return;
+        if (cat === 'znc' && !prefs.allowZncFinanceReports) return;
+        if (cat === 'mail' && !prefs.allowExecutiveMail) return;
+      }
       const id = `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, title, detail, tone, symbol }]);
+      const defaultSender =
+        cat === 'znc'
+          ? 'ZncFinance Borsa A.Ş.'
+          : cat === 'mail'
+            ? 'Selin Kaya · Yönetici'
+            : cat === 'whale'
+              ? 'Balina & Piyasa Radarı'
+              : symbol
+                ? `${symbol} İşlem Masası`
+                : prefs.customSenderTitle || 'BrokerAcademy';
+      const durationMs = Math.max(3000, (prefs.popupDurationSec || 7) * 1000);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        {
+          id,
+          title,
+          detail,
+          tone,
+          symbol,
+          senderName: opts?.senderName || defaultSender,
+          category: cat,
+          timestamp: Date.now(),
+        },
+      ]);
       setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4500);
+      }, durationMs);
     },
     []
   );
@@ -634,14 +753,18 @@ export function useGameEngine() {
     if (lastSeenMailIdRef.current === newest.id) return;
     lastSeenMailIdRef.current = newest.id;
 
-    if (!newest.read && stateRef.current.notificationsEnabled) {
+    const prefs = stateRef.current.notificationPrefs ?? DEFAULT_NOTIFICATION_PREFS;
+    const isZncReport = newest.senderName.includes('ZncFinance');
+    const allowed = isZncReport ? prefs.allowZncFinanceReports : prefs.allowExecutiveMail;
+    if (!newest.read && stateRef.current.notificationsEnabled && allowed) {
       setLatestExecutiveBanner(newest);
       if (executiveBannerTimerRef.current) {
         clearTimeout(executiveBannerTimerRef.current);
       }
+      const durationMs = Math.max(4000, (prefs.popupDurationSec || 7) * 1000);
       executiveBannerTimerRef.current = setTimeout(() => {
         setLatestExecutiveBanner((cur) => (cur?.id === newest.id ? null : cur));
-      }, 9500);
+      }, durationMs);
     }
   }, [state.inboxEmails]);
 
@@ -724,8 +847,24 @@ export function useGameEngine() {
     return { totalAllocated, totalPnl };
   }, [state.activeCopyTrades]);
 
+  const skillBonuses = useMemo(
+    () => calculateSkillBonuses(state.skillLevels, state.prestigeLevel ?? 0),
+    [state.skillLevels, state.prestigeLevel]
+  );
+
+  const zncMetrics = useMemo(() => {
+    const base = calculateZncFinanceMetrics(state.zncFinance);
+    const scaledRev = Math.round(base.estimatedDailyRevenueTry * skillBonuses.zncRevenueMult);
+    return {
+      ...base,
+      estimatedDailyRevenueTry: scaledRev,
+      estimatedNetDailyProfitTry: Math.max(0, scaledRev - base.dailyTeamPayrollTry),
+      companyValuationTry: Math.round(base.companyValuationTry * skillBonuses.zncRevenueMult),
+    };
+  }, [state.zncFinance, skillBonuses.zncRevenueMult]);
+
   const empireValueTry = useMemo(() => {
-    let val = miningMetrics.totalCostValueTry;
+    let val = miningMetrics.totalCostValueTry + zncMetrics.companyValuationTry;
     for (const tier of OFFICE_TIERS) {
       if (tier.level <= state.officeLevel) val += tier.costTry;
     }
@@ -768,6 +907,7 @@ export function useGameEngine() {
     return val;
   }, [
     miningMetrics.totalCostValueTry,
+    zncMetrics.companyValuationTry,
     state.officeLevel,
     state.holdingDepartments,
     state.ownedCompanies,
@@ -873,6 +1013,7 @@ export function useGameEngine() {
     const miningDailyGrossTry = Math.round(miningMetrics.dailyGrossTry * globalMult);
     const miningDailyPowerTry = Math.round(miningMetrics.dailyPowerTry * globalMult);
     const vaultDailyYieldTry = Math.round(bankingMetrics.dailyVaultYieldTry);
+    const zncFinanceDailyTry = Math.round(zncMetrics.estimatedDailyRevenueTry * globalMult);
 
     const employeesLastDailyPnlTry = state.employees.reduce((s, e) => s + e.lastTradePnlTry, 0);
     const employeesTotalPnlTry = state.employees.reduce((s, e) => s + e.totalPnlTry, 0);
@@ -891,7 +1032,8 @@ export function useGameEngine() {
       luxuryAndClubsDailyTry +
       consultingDailyTry +
       miningDailyNetTry +
-      vaultDailyYieldTry;
+      vaultDailyYieldTry +
+      zncFinanceDailyTry;
 
     const dailyTotalRevenueTry =
       dailyPassiveTotalTry + Math.max(0, employeesLastDailyPnlTry);
@@ -914,6 +1056,7 @@ export function useGameEngine() {
       miningDailyPowerTry,
       miningDailyNetTry,
       vaultDailyYieldTry,
+      zncFinanceDailyTry,
       employeesLastDailyPnlTry,
       employeesTotalPnlTry,
       employeesDailySalaryTry,
@@ -943,6 +1086,7 @@ export function useGameEngine() {
     state.holdings,
     currentOffice.passiveBoostPct,
     miningMetrics,
+    zncMetrics.estimatedDailyRevenueTry,
     bankingMetrics.dailyVaultYieldTry,
     bankingMetrics.dailyLoanInstallmentTry,
     copyTradeMetrics.totalPnl,
@@ -1002,6 +1146,24 @@ export function useGameEngine() {
 
   const { lang } = useAppSettings();
   const levelInfo = useMemo(() => calculateLevelFromXp(state.xp, lang), [state.xp, lang]);
+  const availableSkillPoints = useMemo(() => {
+    const earned =
+      levelInfo.level + (state.bonusSkillPoints ?? 0) + (state.prestigeLevel ?? 0) * 3;
+    return Math.max(0, earned - skillBonuses.totalSpentSp);
+  }, [levelInfo.level, state.bonusSkillPoints, state.prestigeLevel, skillBonuses.totalSpentSp]);
+
+  // Automatic Level-Up Celebration Confetti & Audio Fanfare
+  const prevLevelRef = useRef<number>(levelInfo.level);
+  useEffect(() => {
+    if (levelInfo.level > prevLevelRef.current) {
+      emitGameJuice(`SEVİYE ${levelInfo.level} — ${levelInfo.title.toUpperCase()}`, 'levelup', {
+        sublabel: '+1 Yetenek Puanı (SP) Kazanıldı!',
+        confetti: true,
+        playSynth: stateRef.current.soundEnabled,
+      });
+    }
+    prevLevelRef.current = levelInfo.level;
+  }, [levelInfo.level, levelInfo.title]);
 
   // 1:1 Real-Time Global Market Sync (Binance Crypto + Yahoo Finance BIST 100, US Stocks, FX, Commodities, Indices)
   useEffect(() => {
@@ -1165,12 +1327,128 @@ export function useGameEngine() {
     };
 
     syncAllRealMarkets();
-    const timer = setInterval(syncAllRealMarkets, 12_000);
+    const timer = setInterval(syncAllRealMarkets, 6_000);
+
+    // Real-time 1-second public multi-stream WebSocket for all crypto pairs + live USDTTRY
+    let pendingTicks: Record<
+      string,
+      { lastUsd: number; highUsd: number; lowUsd: number; quoteVolumeUsd: number; change24h: number }
+    > = {};
+    let pendingUsdTry: number | undefined;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const flushWsTicks = () => {
+      flushTimer = null;
+      if (cancelled) return;
+      const batch = pendingTicks;
+      const wsUsd = pendingUsdTry;
+      pendingTicks = {};
+      pendingUsdTry = undefined;
+
+      const adminCfg = stateRef.current.adminConfig;
+      const usdOverride = adminCfg?.usdTryOverride;
+      const priceOverrides = adminCfg?.customPriceOverrides ?? {};
+      const liveUsdTry =
+        usdOverride && usdOverride > 1
+          ? usdOverride
+          : wsUsd ?? stateRef.current.usdTryRate;
+
+      if (wsUsd && !(usdOverride && usdOverride > 1)) {
+        setState((prev) =>
+          Math.abs(prev.usdTryRate - liveUsdTry) > 0.0005
+            ? { ...prev, usdTryRate: liveUsdTry }
+            : prev
+        );
+      }
+
+      if (Object.keys(batch).length === 0 && !wsUsd) return;
+
+      setMarkets((prev) => {
+        let changed = false;
+        const next = prev.map((m) => {
+          if (typeof priceOverrides[m.symbol] === 'number' && priceOverrides[m.symbol] > 0) {
+            return m;
+          }
+          if (m.symbol === 'USDTRY' && wsUsd && !(usdOverride && usdOverride > 1)) {
+            changed = true;
+            return {
+              ...m,
+              priceTry: liveUsdTry,
+              high24h: Math.max(m.high24h, liveUsdTry),
+              low24h: Math.min(m.low24h, liveUsdTry),
+              isLiveSynced: true,
+            };
+          }
+          const tk = batch[m.symbol];
+          if (!tk) return m;
+          const priceTry = tk.lastUsd * liveUsdTry;
+          if (!Number.isFinite(priceTry) || priceTry <= 0) return m;
+          if (Math.abs(priceTry - m.priceTry) < 1e-9 && Math.abs(tk.change24h - m.change24h) < 0.01) {
+            return m;
+          }
+          changed = true;
+          return {
+            ...m,
+            priceTry,
+            change24h: tk.change24h,
+            high24h: Math.max(tk.highUsd * liveUsdTry, priceTry),
+            low24h: Math.min(tk.lowUsd * liveUsdTry, priceTry),
+            volume24h: tk.quoteVolumeUsd > 0 ? tk.quoteVolumeUsd * liveUsdTry : m.volume24h,
+            sparkline: [...m.sparkline.slice(1), priceTry],
+            isLiveSynced: true,
+          };
+        });
+        return changed ? next : prev;
+      });
+    };
+
+    const unsubWs = subscribeLiveCryptoStream(
+      ({ ticks, usdtTry }) => {
+        if (cancelled) return;
+        for (const [sym, val] of Object.entries(ticks)) {
+          pendingTicks[sym] = val;
+        }
+        if (usdtTry) pendingUsdTry = usdtTry;
+        if (!flushTimer) {
+          flushTimer = setTimeout(flushWsTicks, 650);
+        }
+      },
+      (connected) => {
+        if (!cancelled && connected) setBinanceConnected(true);
+      }
+    );
+
     return () => {
       cancelled = true;
       clearInterval(timer);
+      if (flushTimer) clearTimeout(flushTimer);
+      unsubWs();
     };
   }, [state.dataFeedMode]);
+
+  const refreshSymbolQuote = useCallback(async (symbol: string) => {
+    if (stateRef.current.dataFeedMode !== 'binance') return;
+    const q = await fetchSingleLiveQuote(symbol);
+    if (!q || !Number.isFinite(q.priceTry) || q.priceTry <= 0) return;
+    const priceOverrides = stateRef.current.adminConfig?.customPriceOverrides ?? {};
+    if (typeof priceOverrides[q.symbol] === 'number' && priceOverrides[q.symbol] > 0) return;
+    setMarkets((prev) =>
+      prev.map((m) =>
+        m.symbol === q.symbol
+          ? {
+              ...m,
+              priceTry: q.priceTry,
+              change24h: q.change24h,
+              high24h: Math.max(q.high24h, q.priceTry),
+              low24h: Math.min(q.low24h, q.priceTry),
+              volume24h: q.volume24h > 0 ? q.volume24h : m.volume24h,
+              sparkline: [...m.sparkline.slice(1), q.priceTry],
+              isLiveSynced: true,
+            }
+          : m
+      )
+    );
+  }, []);
 
   // Auto-load the complete live Binance USDT pair universe (350+ authentic Binance pairs) once on boot
   useEffect(() => {
@@ -1251,7 +1529,7 @@ export function useGameEngine() {
 
       // 1) Price Alerts Check
       if (curState.priceAlerts.length > 0) {
-        const triggeredAlerts: PriceAlert[] = [];
+        const triggeredAlerts: { alert: PriceAlert; triggeredPriceTry: number }[] = [];
         for (const al of curState.priceAlerts) {
           const m = mLookup[al.symbol];
           if (!m) continue;
@@ -1259,21 +1537,39 @@ export function useGameEngine() {
             al.condition === 'above'
               ? m.priceTry >= al.targetPriceTry
               : m.priceTry <= al.targetPriceTry;
-          if (hit) triggeredAlerts.push(al);
+          if (hit) triggeredAlerts.push({ alert: al, triggeredPriceTry: m.priceTry });
         }
         if (triggeredAlerts.length > 0) {
-          const hitIds = new Set(triggeredAlerts.map((a) => a.id));
+          const hitIds = new Set(triggeredAlerts.map((x) => x.alert.id));
+          const nowTs = Date.now();
+          const newTriggeredRecords = triggeredAlerts.map(({ alert: al, triggeredPriceTry }) => ({
+            id: `trig_${al.id}_${nowTs}`,
+            symbol: al.symbol,
+            targetPriceTry: al.targetPriceTry,
+            triggeredPriceTry,
+            condition: al.condition,
+            note: al.note,
+            triggeredAt: nowTs,
+          }));
           setState((prev) => ({
             ...prev,
             priceAlerts: prev.priceAlerts.filter((a) => !hitIds.has(a.id)),
+            triggeredPriceAlerts: [
+              ...newTriggeredRecords,
+              ...(prev.triggeredPriceAlerts ?? []),
+            ].slice(0, 25),
           }));
-          for (const al of triggeredAlerts) {
+          for (const { alert: al, triggeredPriceTry } of triggeredAlerts) {
             const noteSuffix = al.note ? ` · Not: ${al.note}` : '';
-            const detail = `Hedef seviye (${formatMoney(
+            const detail = `Hedef (${formatMoney(
               al.targetPriceTry,
               curState.currency,
               curState.usdTryRate
-            )}) ${al.condition === 'above' ? 'aşıldı' : 'altına indi'}!${noteSuffix}`;
+            )}) ${al.condition === 'above' ? 'aşıldı' : 'altına indi'} · Anlık: ${formatMoney(
+              triggeredPriceTry,
+              curState.currency,
+              curState.usdTryRate
+            )}${noteSuffix}`;
             playFeedbackTone('profit', curState.soundEnabled);
             pushToast(`Fiyat Alarmı Tetiklendi: ${al.symbol}`, detail, 'gold', al.symbol);
             pushNotification({
@@ -1282,6 +1578,21 @@ export function useGameEngine() {
               detail,
               symbol: al.symbol,
             });
+            if (
+              curState.notificationsEnabled &&
+              typeof window !== 'undefined' &&
+              'Notification' in window &&
+              window.Notification.permission === 'granted'
+            ) {
+              try {
+                new window.Notification(`Fiyat Alarmı: ${al.symbol}`, {
+                  body: detail,
+                  icon: '/pwa-192x192.png',
+                });
+              } catch {
+                // Ignore browser notification restrictions inside iframes
+              }
+            }
           }
         }
       }
@@ -1795,7 +2106,7 @@ export function useGameEngine() {
             id: `whale_${t.id}`,
             type: 'whale',
             title: `${isBuy ? 'Balina Alımı' : 'Balina Satışı'}: ${t.symbol} · ${usdStr}`,
-            detail: `${formatQtyCompact(t.quantity)} ${t.symbol} (${tryStr}) · Binance #${t.aggTradeId}`,
+            detail: `${formatQtyCompact(t.quantity)} ${t.symbol} (${tryStr}) · Blok #${t.aggTradeId}`,
             symbol: t.symbol,
             timestamp: t.timestamp,
             read: false,
@@ -1826,7 +2137,7 @@ export function useGameEngine() {
         const usdStr = `$${Math.round(t.notionalUsd).toLocaleString('tr-TR')}`;
         const tryStr = formatMoney(t.notionalTry, curState.currency, curState.usdTryRate, true);
         const title = `${isBuy ? 'Balina Alımı' : 'Balina Satışı'}: ${t.symbol} · ${usdStr}`;
-        const detail = `${formatQtyCompact(t.quantity)} ${t.symbol} (${tryStr}) · Binance #${t.aggTradeId}`;
+        const detail = `${formatQtyCompact(t.quantity)} ${t.symbol} (${tryStr}) · Blok #${t.aggTradeId}`;
 
         pushNotification({ type: 'whale', title, detail, symbol: t.symbol });
         if (whaleAlertsRef.current && t.id === topAlert.id) {
@@ -2399,8 +2710,179 @@ export function useGameEngine() {
           );
           const loansTotal = updatedLoans.reduce((s, ln) => s + ln.remainingTry, 0);
 
+          // 4b. ZncFinance Borsa A.Ş. Deep Brokerage, Autonomous GM & Listing Governance Engine
+          let nextZncFinance: ZncFinanceState = hydrateZncFinanceState(prev.zncFinance);
+          let zncDirectCashTry = 0;
+          let zncDailyTotalRevTry = 0;
+          if (nextZncFinance.established) {
+            const zCalc = calculateZncFinanceMetrics(nextZncFinance);
+            const marketSwing = 0.88 + Math.random() * 0.28;
+            const todayVol = Math.round(zCalc.estimatedDailyVolumeTry * marketSwing);
+            const todayGrossRev = Math.round(zCalc.estimatedDailyRevenueTry * marketSwing);
+            const todayNetRev = Math.max(0, todayGrossRev - zCalc.dailyTeamPayrollTry);
+            zncDailyTotalRevTry = todayNetRev;
+            zncDirectCashTry = Math.round(todayNetRev * 0.65);
+            const toDividendVault = todayNetRev - zncDirectCashTry;
+
+            let updatedAssets = [...(nextZncFinance.listedAssets ?? [])];
+            let updatedQueue = [...(nextZncFinance.listingQueue ?? [])];
+            const newLogs: BrokerageActivityLog[] = [];
+            let nextCompliance = nextZncFinance.complianceScore ?? 82;
+            let nextRep = nextZncFinance.reputationScore ?? 72;
+            let autoListingFeeBonus = 0;
+
+            const complianceDirLvl = nextZncFinance.directors?.compliance ?? 0;
+            const listingDirLvl = nextZncFinance.directors?.listing ?? 0;
+            const gm = zCalc.managerDef;
+
+            // Compliance drift from risky listed assets vs Compliance Director & GM
+            const activeRisky = updatedAssets.filter((a) => a.status === 'active' && a.riskScore >= 65);
+            const complianceDelta =
+              complianceDirLvl * 2 +
+              (gm?.complianceBonusPerDay ?? 0) -
+              activeRisky.length * 3 -
+              (nextZncFinance.withdrawalsPaused ? 5 : 0);
+            nextCompliance = Math.max(20, Math.min(100, nextCompliance + complianceDelta));
+
+            // Autonomous General Manager daily operations when appointed & Auto-Pilot enabled
+            if (gm && nextZncFinance.autoManageEnabled !== false) {
+              const stance = nextZncFinance.policyStance ?? 'balanced';
+
+              // 1) Auto-delist or monitor toxic assets to protect SPK compliance
+              const toxicAsset = updatedAssets.find(
+                (a) =>
+                  a.status !== 'delisted' &&
+                  a.riskScore >= (stance === 'conservative' ? 65 : stance === 'balanced' ? 75 : 88)
+              );
+              if (toxicAsset) {
+                if (toxicAsset.status === 'active') {
+                  updatedAssets = updatedAssets.map((a) =>
+                    a.id === toxicAsset.id ? { ...a, status: 'monitoring' } : a
+                  );
+                  nextCompliance = Math.min(100, nextCompliance + 3);
+                  newLogs.push({
+                    id: `log_gm_mon_${nextDay}_${toxicAsset.symbol}`,
+                    day: nextDay,
+                    actor: gm.name,
+                    role: 'Genel Müdür (Otonom)',
+                    actionTr: `${toxicAsset.symbol} yüksek risk (${toxicAsset.riskScore}) tespit edildiği için İzleme Listesine (ST) alındı.`,
+                    actionEn: `Placed ${toxicAsset.symbol} on Monitoring (ST) due to high risk score (${toxicAsset.riskScore}).`,
+                    tone: 'warning',
+                    timestamp: Date.now(),
+                  });
+                } else if (toxicAsset.status === 'monitoring') {
+                  updatedAssets = updatedAssets.map((a) =>
+                    a.id === toxicAsset.id ? { ...a, status: 'delisted' } : a
+                  );
+                  nextCompliance = Math.min(100, nextCompliance + 6);
+                  nextRep = Math.min(100, nextRep + 3);
+                  newLogs.push({
+                    id: `log_gm_delist_${nextDay}_${toxicAsset.symbol}`,
+                    day: nextDay,
+                    actor: gm.name,
+                    role: 'Genel Müdür (Otonom)',
+                    actionTr: `${toxicAsset.symbol} varlığı SPK güvenliği için otomatik DELİST edildi (+6 Uyum, +3 İtibar).`,
+                    actionEn: `Automatically DELISTED ${toxicAsset.symbol} to safeguard compliance (+6 Compliance, +3 Rep).`,
+                    tone: 'danger',
+                    timestamp: Date.now(),
+                  });
+                }
+              }
+
+              // 2) Auto-process listing queue (approve blue-chips if slots free, reject scams)
+              const activeCount = updatedAssets.filter((a) => a.status !== 'delisted').length;
+              const scamApp = updatedQueue.find((app) => app.riskScore >= 80);
+              if (scamApp && stance !== 'aggressive') {
+                updatedQueue = updatedQueue.filter((app) => app.id !== scamApp.id);
+                nextCompliance = Math.min(100, nextCompliance + 2);
+                newLogs.push({
+                  id: `log_gm_rej_${nextDay}_${scamApp.symbol}`,
+                  day: nextDay,
+                  actor: gm.name,
+                  role: 'Genel Müdür · Listeleme Komitesi',
+                  actionTr: `Şüpheli ${scamApp.symbol} listeleme başvurusu (Risk ${scamApp.riskScore}) otomatik reddedildi.`,
+                  actionEn: `Auto-rejected high-risk ${scamApp.symbol} listing application (Risk ${scamApp.riskScore}).`,
+                  tone: 'info',
+                  timestamp: Date.now(),
+                });
+              } else if (activeCount < zCalc.maxAssetSlots) {
+                const qualityApp = updatedQueue.find(
+                  (app) => app.auditScore >= (stance === 'aggressive' ? 75 : 88) && app.riskScore <= 35
+                );
+                if (qualityApp) {
+                  const feeEarned = Math.round(
+                    qualityApp.listingFeeTry * (gm.listingFeeMult ?? 1) * (1 + listingDirLvl * 0.12)
+                  );
+                  autoListingFeeBonus += feeEarned;
+                  updatedQueue = updatedQueue.filter((app) => app.id !== qualityApp.id);
+                  updatedAssets.unshift({
+                    id: `la_auto_${qualityApp.symbol}_${nextDay}`,
+                    symbol: qualityApp.symbol,
+                    name: qualityApp.name,
+                    category: qualityApp.category,
+                    dailyVolumeTry: qualityApp.estDailyVolumeTry,
+                    liquidityScore: Math.min(98, qualityApp.auditScore),
+                    riskScore: qualityApp.riskScore,
+                    status: 'active',
+                    listedDay: nextDay,
+                  });
+                  nextRep = Math.min(100, nextRep + 2);
+                  newLogs.push({
+                    id: `log_gm_list_${nextDay}_${qualityApp.symbol}`,
+                    day: nextDay,
+                    actor: gm.name,
+                    role: 'Genel Müdür · Listeleme Komitesi',
+                    actionTr: `${qualityApp.symbol} (${qualityApp.name}) borsada otomatik listelendi (+${formatMoney(feeEarned, prev.currency, prev.usdTryRate, true)}).`,
+                    actionEn: `Auto-listed ${qualityApp.symbol} on your exchange (+${formatMoney(feeEarned, prev.currency, prev.usdTryRate, true)} fee).`,
+                    tone: 'success',
+                    timestamp: Date.now(),
+                  });
+                }
+              }
+            }
+
+            // Refill listing application queue gently when below 4 items
+            if (updatedQueue.length < 4) {
+              const existingSyms = new Set([
+                ...updatedAssets.map((a) => a.symbol),
+                ...updatedQueue.map((q) => q.symbol),
+              ]);
+              const fresh = LISTING_CANDIDATE_POOL.filter((c) => !existingSyms.has(c.symbol));
+              if (fresh.length > 0) {
+                const picked = fresh[nextDay % fresh.length];
+                updatedQueue.push({
+                  ...picked,
+                  id: `${picked.id}_${nextDay}`,
+                });
+              }
+            }
+
+            zncDirectCashTry += autoListingFeeBonus;
+
+            const nextTraders = Math.min(
+              zCalc.licenseDef.traderCap,
+              nextZncFinance.activeTraders + zCalc.estimatedTraderGrowthPerDay
+            );
+            const repDrift =
+              (nextZncFinance.takerFeeBps ?? nextZncFinance.commissionBps) <= 22 ? 1 : -1;
+            nextZncFinance = {
+              ...nextZncFinance,
+              activeTraders: nextTraders,
+              dailyVolumeTry: todayVol,
+              accumulatedFeesTry: nextZncFinance.accumulatedFeesTry + toDividendVault,
+              totalEarnedTry: nextZncFinance.totalEarnedTry + todayNetRev + autoListingFeeBonus,
+              reputationScore: Math.max(35, Math.min(100, nextRep + repDrift)),
+              complianceScore: nextCompliance,
+              listedAssets: updatedAssets,
+              listingQueue: updatedQueue,
+              activityLog: [...newLogs, ...(nextZncFinance.activityLog ?? [])].slice(0, 35),
+              revenueHistory: [...(nextZncFinance.revenueHistory ?? []), todayNetRev].slice(-20),
+            };
+          }
+
           const dailyNetDelta =
             passiveIncome +
+            zncDirectCashTry +
             totalEmployeePnl +
             consultingDailyIncome -
             totalSalaries -
@@ -2578,6 +3060,35 @@ export function useGameEngine() {
               read: false,
             };
             nextEmails = [reportMail, ...prev.inboxEmails].slice(0, 30);
+          } else if (nextZncFinance.established && nextDay % 2 === 0 && zncDailyTotalRevTry > 0) {
+            const zncMail: InboxEmail = {
+              id: `mail_znc_${nextDay}_${Date.now()}`,
+              senderName: 'ZncFinance Borsa A.Ş.',
+              senderRole: 'Borsa Operasyon & Takas Merkezi',
+              subject: `Gün ${nextDay} Komisyon & Hacim Kapanış Raporu`,
+              category: 'balance',
+              body: `ZncFinance Borsa A.Ş. bugün ${nextZncFinance.activeTraders.toLocaleString('tr-TR')} aktif yatırımcı üzerinden ${formatMoney(nextZncFinance.dailyVolumeTry, prev.currency, prev.usdTryRate, true)} hacim işledi. Toplam ${formatMoney(zncDailyTotalRevTry, prev.currency, prev.usdTryRate, true)} komisyon geliri üretildi (%65 nakit kasaya, %35 temettü havuzuna aktarıldı).`,
+              metrics: [
+                {
+                  label: 'Günlük Borsa Geliri',
+                  value: `+${formatMoney(zncDailyTotalRevTry, prev.currency, prev.usdTryRate, true)}`,
+                  positive: true,
+                },
+                {
+                  label: 'Aktif Yatırımcı',
+                  value: `${nextZncFinance.activeTraders.toLocaleString('tr-TR')} kişi`,
+                  positive: true,
+                },
+                {
+                  label: 'Biriken Temettü',
+                  value: formatMoney(nextZncFinance.accumulatedFeesTry, prev.currency, prev.usdTryRate, true),
+                  positive: true,
+                },
+              ],
+              timestamp: Date.now(),
+              read: false,
+            };
+            nextEmails = [zncMail, ...nextEmails].slice(0, 30);
           }
 
           // 4b. Listed Holding Public Stock Price Daily Update (Driven by Live BIST100 + Fundamentals)
@@ -2700,6 +3211,7 @@ export function useGameEngine() {
             activeBuffs: nextBuffs,
             inboxEmails: nextEmails,
             ipo: nextIpo,
+            zncFinance: nextZncFinance,
             netWorthHistory: [...prev.netWorthHistory, snapshot].slice(-80),
           };
         });
@@ -3579,10 +4091,16 @@ export function useGameEngine() {
   }, []);
 
   const addPriceAlert = useCallback(
-    (symbol: string, targetPriceTry: number, note?: string) => {
+    (
+      symbol: string,
+      targetPriceTry: number,
+      note?: string,
+      explicitCondition?: 'above' | 'below'
+    ) => {
       const m = marketMap[symbol];
       if (!m || targetPriceTry <= 0) return false;
-      const condition: 'above' | 'below' = targetPriceTry >= m.priceTry ? 'above' : 'below';
+      const condition: 'above' | 'below' =
+        explicitCondition ?? (targetPriceTry >= m.priceTry ? 'above' : 'below');
       const alert: PriceAlert = {
         id: `al_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         symbol,
@@ -3602,7 +4120,7 @@ export function useGameEngine() {
           targetPriceTry,
           stateRef.current.currency,
           stateRef.current.usdTryRate
-        )} ${condition === 'above' ? 'üzerine çıkınca' : 'altına inince'} bildirim alacaksın.`,
+        )} ${condition === 'above' ? 'üzerine çıkınca' : 'altına inince'} anlık bildirim alacaksın.`,
         'info',
         symbol
       );
@@ -3615,6 +4133,13 @@ export function useGameEngine() {
     setState((prev) => ({
       ...prev,
       priceAlerts: prev.priceAlerts.filter((a) => a.id !== alertId),
+    }));
+  }, []);
+
+  const clearTriggeredPriceAlerts = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      triggeredPriceAlerts: [],
     }));
   }, []);
 
@@ -4437,22 +4962,93 @@ export function useGameEngine() {
 
   const setSubscriptionTier = useCallback(
     (tier: SubscriptionTier) => {
-      setState((prev) => ({
-        ...prev,
-        subscriptionTier: tier,
-        xp: prev.xp + (tier === 'vip' ? 250 : tier === 'pro' ? 120 : 0),
-      }));
+      setState((prev) => {
+        const isPaid = tier === 'pro' || tier === 'vip';
+        const hasAdRemovalPack = prev.ownedStoreItems.includes('pack_remove_ads');
+        return {
+          ...prev,
+          subscriptionTier: tier,
+          appMode: isPaid ? 'pro' : 'lite',
+          adsRemoved: isPaid || hasAdRemovalPack,
+          xp: prev.xp + (tier === 'vip' ? 250 : tier === 'pro' ? 120 : 0),
+        };
+      });
       playFeedbackTone('win', stateRef.current.soundEnabled);
       const label =
         tier === 'vip'
-          ? 'VIP Kurumsal Üyelik Aktif'
+          ? 'VIP Üyelik & Pro Mod Aktif'
           : tier === 'pro'
-          ? 'PRO Trader Üyeliği Aktif'
-          : 'Standart Plana Geçildi';
-      pushToast(label, 'Üyelik ayrıcalıkları hesabınıza anında tanımlandı.', 'gold');
+          ? 'BrokerAcademy PRO & Pro Mod Aktif'
+          : 'Standart (Lite) Plana Geçildi';
+      pushToast(
+        label,
+        tier === 'free'
+          ? 'Lite moda geçildi. Pro Mod yalnızca ücretli üyeler içindir.'
+          : 'Pro Mod ve reklamsız deneyim hesabınıza anında tanımlandı.',
+        'gold'
+      );
     },
     [pushToast]
   );
+
+  const setAppMode = useCallback(
+    (mode: 'lite' | 'pro'): boolean => {
+      const tier = stateRef.current.subscriptionTier;
+      const isPaid = tier === 'pro' || tier === 'vip';
+      if (mode === 'pro' && !isPaid) {
+        pushToast(
+          'Pro Mod Ücretli Üyelere Özeldir',
+          'Pro Modu açmak için BrokerAcademy PRO veya VIP üyeliğine geçin.',
+          'info'
+        );
+        return false;
+      }
+      setState((prev) => ({
+        ...prev,
+        appMode: mode,
+      }));
+      playFeedbackTone('click', stateRef.current.soundEnabled);
+      pushToast(
+        mode === 'pro' ? 'PRO Mod Aktif' : 'Lite Mod Aktif',
+        mode === 'pro'
+          ? '125x Vadeli, Opsiyon, Quant ve tüm gelişmiş terminal araçları açık.'
+          : 'Sadeleştirilmiş hızlı arayüze geçildi.',
+        'info'
+      );
+      return true;
+    },
+    [pushToast]
+  );
+
+  const purchaseAdRemoval = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      adsRemoved: true,
+      ownedStoreItems: prev.ownedStoreItems.includes('pack_remove_ads')
+        ? prev.ownedStoreItems
+        : [...prev.ownedStoreItems, 'pack_remove_ads'],
+    }));
+    playFeedbackTone('win', stateRef.current.soundEnabled);
+    pushToast(
+      'Reklamlar Kalıcı Olarak Kaldırıldı',
+      'Ödemeniz onaylandı. Artık uygulamayı %100 reklamsız kullanabilirsiniz.',
+      'gold'
+    );
+  }, [pushToast]);
+
+  const claimRewardedAdBonus = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry + 50_000,
+      xp: prev.xp + 50,
+    }));
+    playFeedbackTone('profit', stateRef.current.soundEnabled);
+    pushToast(
+      '+50.000 ₺ Sponsor Ödülü Eklendi',
+      'Ödüllü reklamı tamamladınız (+50 XP).',
+      'success'
+    );
+  }, [pushToast]);
 
   const purchaseStorePack = useCallback(
     (pack: {
@@ -5368,6 +5964,22 @@ export function useGameEngine() {
       const dilutionDrop = Math.min(0.06, 0.015 + safeSell * 0.004);
       const nextPrice = Number(Math.max(1, cur.ipo.currentPriceTry * (1 - dilutionDrop)).toFixed(2));
 
+      const kapEntry: KapDisclosureItem = {
+        id: `kap_spo_${Date.now()}`,
+        day: cur.day,
+        timestamp: Date.now(),
+        category: 'SERMAYE',
+        title: `${cur.ipo.ticker} İkincil Halka Arz (%${safeSell} Blok Satış)`,
+        summary: `Kurumsal fonlara %${safeSell} pay satışı tamamlandı. Şirket kasasına +${formatMoney(
+          netRaised,
+          cur.currency,
+          cur.usdTryRate,
+          true
+        )} net sermaye girişi sağlandı.`,
+        impactPct: Number((-dilutionDrop * 100).toFixed(2)),
+        autoGenerated: true,
+      };
+
       setState((prev) => ({
         ...prev,
         cashTry: prev.cashTry + netRaised,
@@ -5378,6 +5990,7 @@ export function useGameEngine() {
           floatPct: Number((100 - (prev.ipo.founderSharesPct - safeSell)).toFixed(2)),
           raisedCashTry: prev.ipo.raisedCashTry + netRaised,
           currentPriceTry: nextPrice,
+          kapAnnouncements: [kapEntry, ...(prev.ipo.kapAnnouncements ?? [])].slice(0, 40),
           priceHistory: [
             ...prev.ipo.priceHistory,
             { day: prev.day, priceTry: nextPrice },
@@ -5389,6 +6002,250 @@ export function useGameEngine() {
       pushToast(
         `KAP: İkincil Arz (%${safeSell} Blok Satış)`,
         `Kurumsal fonlara satıştan +${formatMoney(netRaised, cur.currency, cur.usdTryRate, true)} nakit hazineye eklendi.`,
+        'gold'
+      );
+      return true;
+    },
+    [pushToast]
+  );
+
+  // --- Holding Listed Stock Corporate Actions: Bedelsiz Split, Bedelli Rights Issue, Auto-KAP & Manual KAP ---
+  const executeBonusSplit = useCallback(
+    (ratioPct: number) => {
+      const cur = stateRef.current;
+      if (cur.ipo.status !== 'listed') return false;
+      const safeRatio = Math.max(25, Math.min(500, Math.round(ratioPct)));
+      if ((cur.ipo.lastSplitDay ?? 0) === cur.day) {
+        pushToast(
+          'SPK Günlük Limit',
+          'Aynı işlem gününde yalnızca 1 kez sermaye artırımı (bedelli/bedelsiz) onaylanır.',
+          'info'
+        );
+        return false;
+      }
+
+      const mult = 1 + safeRatio / 100;
+      const sharesBefore = Math.max(1_000_000, cur.ipo.totalShares);
+      const sharesAfter = Math.round(sharesBefore * mult);
+      const priceBefore = cur.ipo.currentPriceTry;
+      // Bedelsiz bölünme hisse fiyatını oransal böler + yatırımcı likidite coşkusu ile +%3.5..+%8.5 prim üretir
+      const sentimentRally = Math.min(0.085, 0.032 + (safeRatio / 100) * 0.022);
+      const priceAfter = Number(Math.max(0.5, (priceBefore / mult) * (1 + sentimentRally)).toFixed(2));
+      const newPaidIn = Math.round((cur.ipo.paidInCapitalTry ?? sharesBefore) * mult);
+
+      const splitRecord: SplitActionRecord = {
+        id: `spl_bon_${Date.now()}`,
+        day: cur.day,
+        type: 'bedelsiz',
+        ratioPct: safeRatio,
+        priceBeforeTry: priceBefore,
+        priceAfterTry: priceAfter,
+        sharesBefore,
+        sharesAfter,
+        raisedCashTry: 0,
+      };
+
+      const kapEntry: KapDisclosureItem = {
+        id: `kap_bon_${Date.now()}`,
+        day: cur.day,
+        timestamp: Date.now(),
+        category: 'SERMAYE',
+        title: `${cur.ipo.ticker} %${safeRatio} Bedelsiz Sermaye Artırımı Onaylandı`,
+        summary: `İç kaynaklardan %${safeRatio} bedelsiz bölünme tamamlandı. Ödenmiş sermaye ${newPaidIn.toLocaleString(
+          'tr-TR'
+        )} TL'ye yükseldi. Düzeltilmiş tahta fiyatı ${priceAfter.toFixed(2)} ₺ (+%${(
+          sentimentRally * 100
+        ).toFixed(1)} likidite primi).`,
+        impactPct: Number((sentimentRally * 100).toFixed(2)),
+        autoGenerated: true,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        xp: prev.xp + 320,
+        creditScore: Math.min(999, prev.creditScore + 12),
+        ipo: {
+          ...prev.ipo,
+          totalShares: sharesAfter,
+          paidInCapitalTry: newPaidIn,
+          currentPriceTry: priceAfter,
+          lastSplitDay: prev.day,
+          publicInvestorsCount: prev.ipo.publicInvestorsCount + Math.round(1200 + safeRatio * 18),
+          analystRating: 'GÜÇLÜ AL',
+          splitHistory: [splitRecord, ...(prev.ipo.splitHistory ?? [])].slice(0, 20),
+          kapAnnouncements: [kapEntry, ...(prev.ipo.kapAnnouncements ?? [])].slice(0, 40),
+          priceHistory: [...prev.ipo.priceHistory, { day: prev.day, priceTry: priceAfter }].slice(-40),
+        },
+      }));
+
+      playFeedbackTone('win', cur.soundEnabled);
+      pushToast(
+        `KAP: %${safeRatio} Bedelsiz Bölünme!`,
+        `Yeni toplam pay: ${(sharesAfter / 1_000_000).toFixed(1)}M · Likidite primi +%${(
+          sentimentRally * 100
+        ).toFixed(1)} (+320 XP)`,
+        'gold'
+      );
+      return true;
+    },
+    [pushToast]
+  );
+
+  const executeRightsIssue = useCallback(
+    (ratioPct: number) => {
+      const cur = stateRef.current;
+      if (cur.ipo.status !== 'listed') return false;
+      const safeRatio = Math.max(25, Math.min(300, Math.round(ratioPct)));
+      if ((cur.ipo.lastSplitDay ?? 0) === cur.day) {
+        pushToast(
+          'SPK Günlük Limit',
+          'Aynı işlem gününde yalnızca 1 kez sermaye artırımı (bedelli/bedelsiz) onaylanır.',
+          'info'
+        );
+        return false;
+      }
+
+      const mult = 1 + safeRatio / 100;
+      const sharesBefore = Math.max(1_000_000, cur.ipo.totalShares);
+      const sharesAfter = Math.round(sharesBefore * mult);
+      const priceBefore = cur.ipo.currentPriceTry;
+      const mcap = priceBefore * sharesBefore;
+      const publicFloatFrac = Math.max(0.05, cur.ipo.floatPct / 100);
+      // Halka açık ortakların rüçhan hakkı katılımından şirkete nakit girişi (1 TL nominal / iskontolu katılım)
+      const netCashRaised = Math.round(
+        Math.min(mcap * 0.45, mcap * publicFloatFrac * (safeRatio / 100) * 0.52)
+      );
+      const dilutionFactor = Math.max(0.88, 1 - (safeRatio / 100) * 0.045);
+      const priceAfter = Number(Math.max(1, (priceBefore / mult) * dilutionFactor).toFixed(2));
+      const newPaidIn = Math.round((cur.ipo.paidInCapitalTry ?? sharesBefore) * mult);
+
+      const splitRecord: SplitActionRecord = {
+        id: `spl_rig_${Date.now()}`,
+        day: cur.day,
+        type: 'bedelli',
+        ratioPct: safeRatio,
+        priceBeforeTry: priceBefore,
+        priceAfterTry: priceAfter,
+        sharesBefore,
+        sharesAfter,
+        raisedCashTry: netCashRaised,
+      };
+
+      const kapEntry: KapDisclosureItem = {
+        id: `kap_rig_${Date.now()}`,
+        day: cur.day,
+        timestamp: Date.now(),
+        category: 'SERMAYE',
+        title: `${cur.ipo.ticker} %${safeRatio} Bedelli Sermaye Artırımı Tamamlandı`,
+        summary: `Rüçhan hakkı kullanımı sonrası şirket hazinesine +${formatMoney(
+          netCashRaised,
+          cur.currency,
+          cur.usdTryRate,
+          true
+        )} taze fon girişi gerçekleşti. Yeni ödenmiş sermaye ${newPaidIn.toLocaleString('tr-TR')} TL.`,
+        impactPct: Number(((dilutionFactor - 1) * 100).toFixed(2)),
+        autoGenerated: true,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        cashTry: prev.cashTry + netCashRaised,
+        xp: prev.xp + 280,
+        ipo: {
+          ...prev.ipo,
+          totalShares: sharesAfter,
+          paidInCapitalTry: newPaidIn,
+          raisedCashTry: prev.ipo.raisedCashTry + netCashRaised,
+          currentPriceTry: priceAfter,
+          lastSplitDay: prev.day,
+          splitHistory: [splitRecord, ...(prev.ipo.splitHistory ?? [])].slice(0, 20),
+          kapAnnouncements: [kapEntry, ...(prev.ipo.kapAnnouncements ?? [])].slice(0, 40),
+          priceHistory: [...prev.ipo.priceHistory, { day: prev.day, priceTry: priceAfter }].slice(-40),
+        },
+      }));
+
+      playFeedbackTone('profit', cur.soundEnabled);
+      pushToast(
+        `KAP: %${safeRatio} Bedelli Sermaye Artırımı`,
+        `Hazineye +${formatMoney(netCashRaised, cur.currency, cur.usdTryRate, true)} nakit fon aktarıldı (+280 XP).`,
+        'success'
+      );
+      return true;
+    },
+    [pushToast]
+  );
+
+  const toggleAutoKap = useCallback(() => {
+    setState((prev) => {
+      const next = !(prev.ipo.autoKapEnabled ?? true);
+      return {
+        ...prev,
+        ipo: {
+          ...prev.ipo,
+          autoKapEnabled: next,
+        },
+      };
+    });
+    const willEnable = !(stateRef.current.ipo.autoKapEnabled ?? true);
+    pushToast(
+      willEnable ? 'Auto-KAP Bildirimi Aktif' : 'Auto-KAP Duraklatıldı',
+      willEnable
+        ? 'Özel durum, bilanço ve kurumsal aksiyonlar otomatik olarak KAP akışına iletilecek.'
+        : 'Otomatik KAP akışı kapatıldı; dilediğinde manuel bildirim yayımlayabilirsin.',
+      'info'
+    );
+  }, [pushToast]);
+
+  const publishManualKap = useCallback(
+    (
+      category: KapDisclosureItem['category'],
+      title: string,
+      summary: string
+    ) => {
+      const cur = stateRef.current;
+      if (cur.ipo.status !== 'listed') return false;
+      const cleanTitle = title.trim();
+      const cleanSummary = summary.trim();
+      if (cleanTitle.length < 4) return false;
+
+      // Positive investor sentiment bump on transparent disclosures
+      const impactPct =
+        category === 'BİLANÇO'
+          ? 2.4
+          : category === 'TEMETTÜ'
+          ? 3.1
+          : category === 'GERİ ALIM'
+          ? 2.8
+          : 1.6;
+      const nextPrice = Number((cur.ipo.currentPriceTry * (1 + impactPct / 100)).toFixed(2));
+
+      const kapEntry: KapDisclosureItem = {
+        id: `kap_man_${Date.now()}`,
+        day: cur.day,
+        timestamp: Date.now(),
+        category,
+        title: `${cur.ipo.ticker} · ${cleanTitle}`,
+        summary: cleanSummary || 'Yönetim Kurulu kararı uyarınca kamuya duyurulur.',
+        impactPct,
+        autoGenerated: false,
+      };
+
+      setState((prev) => ({
+        ...prev,
+        xp: prev.xp + 90,
+        ipo: {
+          ...prev.ipo,
+          currentPriceTry: nextPrice,
+          publicInvestorsCount: prev.ipo.publicInvestorsCount + 180,
+          kapAnnouncements: [kapEntry, ...(prev.ipo.kapAnnouncements ?? [])].slice(0, 40),
+          priceHistory: [...prev.ipo.priceHistory, { day: prev.day, priceTry: nextPrice }].slice(-40),
+        },
+      }));
+
+      playFeedbackTone('buy', cur.soundEnabled);
+      pushToast(
+        `KAP Bildirimi Yayımlandı`,
+        `${cleanTitle} · Tahta tepkisi +%${impactPct.toFixed(1)}`,
         'gold'
       );
       return true;
@@ -7030,7 +7887,7 @@ export function useGameEngine() {
     const existing = new Set(marketsRef.current.map((m) => m.symbol));
     const res = await fetchAllBinanceUsdtInstruments(stateRef.current.usdTryRate, existing);
     if (!res) {
-      pushToast('Binance Bağlantısı Bekleniyor', 'Canlı Binance 24h akışına şu an erişilemedi.', 'error');
+      pushToast('Canlı Piyasa Bağlantısı Bekleniyor', 'Küresel 24 saatlik kripto akışına şu an erişilemedi.', 'error');
       return 0;
     }
     const effectiveRate = stateRef.current.adminConfig?.usdTryOverride ?? res.usdtTry ?? stateRef.current.usdTryRate;
@@ -7058,12 +7915,1435 @@ export function useGameEngine() {
     });
     setBinanceConnected(true);
     pushToast(
-      `Binance Evreni Senkronize Edildi`,
+      `Küresel Kripto Evreni Senkronize Edildi`,
       `${res.totalBinanceUsdtPairs} canlı USDT paritesi 1:1 gerçek fiyatlarla borsaya yüklendi!`,
       'success'
     );
     return res.totalBinanceUsdtPairs;
   }, [pushToast]);
+
+  // ============================================================================
+  // ZncFinance Borsa A.Ş. — Advanced Brokerage & Exchange Company Actions
+  // ============================================================================
+  const establishZncFinance = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.zncFinance?.established) return;
+    if (cur.cashTry < ZNC_ESTABLISH_COST_TRY) {
+      pushToast(
+        'Yetersiz Kuruluş Sermayesi',
+        `ZncFinance Borsa A.Ş. kuruluşu için ${formatMoney(ZNC_ESTABLISH_COST_TRY, cur.currency, cur.usdTryRate, true)} gereklidir.`,
+        'error',
+        undefined,
+        { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc', force: true }
+      );
+      return;
+    }
+    const welcomeMail: InboxEmail = {
+      id: `mail_znc_launch_${Date.now()}`,
+      senderName: 'ZncFinance Borsa A.Ş.',
+      senderRole: 'Genel Müdürlük · SPK Lisans Ofisi',
+      subject: 'ZncFinance Borsa A.Ş. Resmen Faaliyete Geçti!',
+      category: 'balance',
+      body: `Tebrikler ${cur.playerName}! SPK Tip-1 Aracı Kurum lisansınız onaylandı ve ZncFinance Borsa A.Ş. emir eşleştirme motoru devreye alındı. İlk 640 yatırımcınız hesap açtı; masalarınızı yükselterek günlük komisyon gelirinizi katlayabilirsiniz.`,
+      metrics: [
+        { label: 'Lisans Seviyesi', value: 'SPK Tip-1 Aracı Kurum', positive: true },
+        { label: 'Komisyon Oranı', value: '%0.18 (18 bps)', positive: true },
+      ],
+      timestamp: Date.now(),
+      read: false,
+    };
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry - ZNC_ESTABLISH_COST_TRY,
+      xp: prev.xp + 350,
+      creditScore: Math.min(999, prev.creditScore + 25),
+      zncFinance: {
+        ...(prev.zncFinance ?? createInitialZncFinanceState()),
+        established: true,
+        companyName: 'ZncFinance Borsa A.Ş.',
+      },
+      inboxEmails: [welcomeMail, ...prev.inboxEmails].slice(0, 30),
+    }));
+    playFeedbackTone('buy', cur.soundEnabled);
+    pushToast(
+      'ZncFinance Borsa A.Ş. Kuruldu!',
+      'Kendi borsa ve aracı kurum şirketiniz artık her gün komisyon geliri üretiyor.',
+      'gold',
+      undefined,
+      { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc' }
+    );
+  }, [pushToast]);
+
+  const upgradeZncLicense = useCallback(() => {
+    const cur = stateRef.current;
+    const znc = cur.zncFinance ?? createInitialZncFinanceState();
+    if (!znc.established) return;
+    const nextTier = ZNC_LICENSE_TIERS.find((t) => t.tier === znc.licenseTier + 1);
+    if (!nextTier) return;
+    if (cur.cashTry < nextTier.upgradeCostTry) {
+      pushToast(
+        'Yetersiz Sermaye',
+        `${nextTier.nameTr} lisansı için ${formatMoney(nextTier.upgradeCostTry, cur.currency, cur.usdTryRate, true)} gerekli.`,
+        'error',
+        undefined,
+        { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc', force: true }
+      );
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry - nextTier.upgradeCostTry,
+      xp: prev.xp + 500 * nextTier.tier,
+      creditScore: Math.min(999, prev.creditScore + 30),
+      zncFinance: {
+        ...prev.zncFinance,
+        licenseTier: nextTier.tier,
+        reputationScore: Math.min(100, prev.zncFinance.reputationScore + 10),
+        activeTraders: Math.min(nextTier.traderCap, Math.round(prev.zncFinance.activeTraders * 1.45 + 450)),
+      },
+    }));
+    playFeedbackTone('buy', cur.soundEnabled);
+    pushToast(
+      `ZncFinance Lisans Yükseltildi!`,
+      `${nextTier.nameTr} yetkisi aktif — işlem hacmi ve müşteri kapasitesi katlandı.`,
+      'gold',
+      undefined,
+      { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc' }
+    );
+  }, [pushToast]);
+
+  const upgradeZncDesk = useCallback(
+    (deskId: ZncDeskId) => {
+      const cur = stateRef.current;
+      const znc = cur.zncFinance ?? createInitialZncFinanceState();
+      if (!znc.established) return;
+      const def = ZNC_DESKS.find((d) => d.id === deskId);
+      if (!def) return;
+      const currentLvl = znc.desks?.[deskId] ?? 0;
+      if (currentLvl >= def.maxLevel) return;
+      const cost = getZncDeskUpgradeCost(def.baseCostTry, currentLvl);
+      if (cur.cashTry < cost) {
+        pushToast(
+          'Yetersiz Nakit',
+          `${def.nameTr} Sv.${currentLvl + 1} için ${formatMoney(cost, cur.currency, cur.usdTryRate, true)} gerekli.`,
+          'error',
+          undefined,
+          { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc', force: true }
+        );
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        cashTry: prev.cashTry - cost,
+        xp: prev.xp + 120 + currentLvl * 35,
+        zncFinance: {
+          ...prev.zncFinance,
+          desks: {
+            ...prev.zncFinance.desks,
+            [deskId]: currentLvl + 1,
+          },
+          reputationScore: Math.min(100, prev.zncFinance.reputationScore + 2),
+        },
+      }));
+      playFeedbackTone('buy', cur.soundEnabled);
+      pushToast(
+        `${def.nameTr} → Sv.${currentLvl + 1}`,
+        `ZncFinance günlük işlem hacmi ve aracılık komisyon geliri yükseltildi.`,
+        'success',
+        undefined,
+        { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc' }
+      );
+    },
+    [pushToast]
+  );
+
+  const setZncCommissionBps = useCallback((bps: number) => {
+    const clamped = Math.max(5, Math.min(50, Math.round(bps)));
+    setState((prev) => ({
+      ...prev,
+      zncFinance: {
+        ...(prev.zncFinance ?? createInitialZncFinanceState()),
+        commissionBps: clamped,
+      },
+    }));
+  }, []);
+
+  const runZncMarketingCampaign = useCallback(() => {
+    const cur = stateRef.current;
+    const znc = cur.zncFinance ?? createInitialZncFinanceState();
+    if (!znc.established) return;
+    const cost = Math.round(95_000 * znc.licenseTier);
+    if (cur.cashTry < cost) {
+      pushToast(
+        'Yetersiz Kampanya Bütçesi',
+        `Reklam kampanyası için ${formatMoney(cost, cur.currency, cur.usdTryRate, true)} gerekli.`,
+        'error',
+        undefined,
+        { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc', force: true }
+      );
+      return;
+    }
+    const zCalc = calculateZncFinanceMetrics(znc);
+    const addedTraders = Math.round(350 * znc.licenseTier + Math.random() * 250);
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry - cost,
+      xp: prev.xp + 110,
+      zncFinance: {
+        ...prev.zncFinance,
+        activeTraders: Math.min(zCalc.licenseDef.traderCap, prev.zncFinance.activeTraders + addedTraders),
+        reputationScore: Math.min(100, prev.zncFinance.reputationScore + 4),
+        lastCampaignDay: prev.day,
+      },
+    }));
+    playFeedbackTone('buy', cur.soundEnabled);
+    pushToast(
+      `+${addedTraders.toLocaleString('tr-TR')} Yeni Yatırımcı Katıldı`,
+      'ZncFinance Borsa A.Ş. global tanıtım kampanyası başarıyla tamamlandı.',
+      'success',
+      undefined,
+      { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc' }
+    );
+  }, [pushToast]);
+
+  const collectZncFinanceDividends = useCallback(() => {
+    const cur = stateRef.current;
+    const vault = Math.round(cur.zncFinance?.accumulatedFeesTry ?? 0);
+    if (vault <= 0) return;
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry + vault,
+      xp: prev.xp + 65,
+      zncFinance: {
+        ...prev.zncFinance,
+        accumulatedFeesTry: 0,
+      },
+    }));
+    playFeedbackTone('profit', cur.soundEnabled);
+    pushToast(
+      'ZncFinance Temettü Tahsil Edildi',
+      `+${formatMoney(vault, cur.currency, cur.usdTryRate, true)} birikmiş borsa komisyon kârı ana kasanıza aktarıldı.`,
+      'gold',
+      undefined,
+      { senderName: 'ZncFinance Borsa A.Ş.', category: 'znc' }
+    );
+  }, [pushToast]);
+
+  // ============================================================================
+  // Deep Institutional Brokerage Governance Actions (GM, Team, Listing/Delisting)
+  // ============================================================================
+  const appointBrokerageManager = useCallback(
+    (managerId: BrokerageManagerId | null) => {
+      const cur = stateRef.current;
+      const znc = hydrateZncFinanceState(cur.zncFinance);
+      if (!znc.established) return;
+      if (managerId === null) {
+        const prevGm = BROKERAGE_MANAGERS.find((m) => m.id === znc.generalManagerId);
+        setState((prev) => {
+          const safe = hydrateZncFinanceState(prev.zncFinance);
+          const log: BrokerageActivityLog = {
+            id: `log_gm_fire_${Date.now()}`,
+            day: prev.day,
+            actor: prev.playerName,
+            role: 'Yönetim Kurulu Başkanı',
+            actionTr: `${prevGm?.name ?? 'Genel Müdür'} görevden alındı. Kurum doğrudan kontrolünüzde.`,
+            actionEn: `Dismissed ${prevGm?.name ?? 'General Manager'}. Exchange under direct board control.`,
+            tone: 'warning',
+            timestamp: Date.now(),
+          };
+          return {
+            ...prev,
+            zncFinance: {
+              ...safe,
+              generalManagerId: null,
+              activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+            },
+          };
+        });
+        return;
+      }
+      const gm = BROKERAGE_MANAGERS.find((m) => m.id === managerId);
+      if (!gm) return;
+      if (cur.cashTry < gm.hireCostTry) {
+        pushToast(
+          'Yetersiz İmza Bütçesi',
+          `${gm.name} ataması için ${formatMoney(gm.hireCostTry, cur.currency, cur.usdTryRate, true)} gerekli.`,
+          'error',
+          undefined,
+          { senderName: 'Aracı Kurum İK', category: 'znc', force: true }
+        );
+        return;
+      }
+      setState((prev) => {
+        const safe = hydrateZncFinanceState(prev.zncFinance);
+        const log: BrokerageActivityLog = {
+          id: `log_gm_hire_${Date.now()}`,
+          day: prev.day,
+          actor: gm.name,
+          role: 'Yeni Genel Müdür',
+          actionTr: `${gm.name} Aracı Kurum Genel Müdürü olarak atandı (${gm.specialtyTr}).`,
+          actionEn: `${gm.name} appointed Managing Director (${gm.specialtyEn}).`,
+          tone: 'success',
+          timestamp: Date.now(),
+        };
+        return {
+          ...prev,
+          cashTry: prev.cashTry - gm.hireCostTry,
+          xp: prev.xp + 220,
+          zncFinance: {
+            ...safe,
+            generalManagerId: managerId,
+            reputationScore: Math.min(100, safe.reputationScore + 5),
+            activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+          },
+        };
+      });
+      playFeedbackTone('buy', cur.soundEnabled);
+      pushToast(
+        `${gm.name} Genel Müdür Atandı`,
+        'Otonom yönetim, listeleme denetimi ve hacim çarpanları devreye alındı.',
+        'gold',
+        undefined,
+        { senderName: 'Aracı Kurum Genel Merkezi', category: 'znc' }
+      );
+    },
+    [pushToast]
+  );
+
+  const toggleBrokerageAutoManage = useCallback((enabled: boolean) => {
+    setState((prev) => {
+      const safe = hydrateZncFinanceState(prev.zncFinance);
+      const log: BrokerageActivityLog = {
+        id: `log_auto_${Date.now()}`,
+        day: prev.day,
+        actor: prev.playerName,
+        role: 'Yönetim Kurulu Başkanı',
+        actionTr: enabled
+          ? 'Genel Müdür Otonom Yönetim Modu AÇILDI — riskli varlıklar ve kaliteli başvurular otomatik işlenecek.'
+          : 'Otonom Yönetim Modu KAPATILDI — tüm listeleme ve delist kararları manuel onayınızda.',
+        actionEn: enabled
+          ? 'Executive Auto-Pilot ENABLED — risky assets & verified listings handled automatically.'
+          : 'Executive Auto-Pilot DISABLED — all listing/delisting decisions require manual sign-off.',
+        tone: 'info',
+        timestamp: Date.now(),
+      };
+      return {
+        ...prev,
+        zncFinance: {
+          ...safe,
+          autoManageEnabled: enabled,
+          activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+        },
+      };
+    });
+  }, []);
+
+  const setBrokeragePolicyStance = useCallback((stance: BrokeragePolicyStance) => {
+    setState((prev) => {
+      const safe = hydrateZncFinanceState(prev.zncFinance);
+      return {
+        ...prev,
+        zncFinance: {
+          ...safe,
+          policyStance: stance,
+        },
+      };
+    });
+  }, []);
+
+  const hireOrUpgradeBrokerageDirector = useCallback(
+    (role: BrokerageDirectorRole) => {
+      const cur = stateRef.current;
+      const znc = hydrateZncFinanceState(cur.zncFinance);
+      if (!znc.established) return;
+      const def = BROKERAGE_DIRECTORS.find((d) => d.role === role);
+      if (!def) return;
+      const curLvl = znc.directors?.[role] ?? 0;
+      if (curLvl >= def.maxLevel) return;
+      const cost = getDirectorUpgradeCost(def.baseHireCostTry, curLvl);
+      if (cur.cashTry < cost) {
+        pushToast(
+          'Yetersiz Bütçe',
+          `${def.titleTr} ataması/terfisi için ${formatMoney(cost, cur.currency, cur.usdTryRate, true)} gerekli.`,
+          'error',
+          undefined,
+          { senderName: 'Aracı Kurum İK', category: 'znc', force: true }
+        );
+        return;
+      }
+      setState((prev) => {
+        const safe = hydrateZncFinanceState(prev.zncFinance);
+        const nextLvl = (safe.directors?.[role] ?? 0) + 1;
+        const log: BrokerageActivityLog = {
+          id: `log_dir_${role}_${Date.now()}`,
+          day: prev.day,
+          actor: def.nameTr,
+          role: def.titleTr,
+          actionTr:
+            curLvl === 0
+              ? `${def.nameTr}, ${def.titleTr} olarak göreve başladı (Sv.1).`
+              : `${def.nameTr} (${def.titleTr}) Sv.${nextLvl} seviyesine terfi ettirildi.`,
+          actionEn:
+            curLvl === 0
+              ? `${def.nameEn} appointed as ${def.titleEn} (Lv.1).`
+              : `${def.nameEn} promoted to Lv.${nextLvl}.`,
+          tone: 'success',
+          timestamp: Date.now(),
+        };
+        return {
+          ...prev,
+          cashTry: prev.cashTry - cost,
+          xp: prev.xp + 140 + curLvl * 45,
+          zncFinance: {
+            ...safe,
+            directors: {
+              ...(safe.directors ?? { listing: 0, risk: 0, compliance: 0, cto: 0, vip: 0 }),
+              [role]: nextLvl,
+            },
+            reputationScore: Math.min(100, safe.reputationScore + 3),
+            complianceScore:
+              role === 'compliance'
+                ? Math.min(100, (safe.complianceScore ?? 82) + 6)
+                : safe.complianceScore ?? 82,
+            activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+          },
+        };
+      });
+      playFeedbackTone('buy', cur.soundEnabled);
+      pushToast(
+        `${def.titleTr} → Sv.${curLvl + 1}`,
+        `${def.nameTr} kurum ekibinde aktif yetkiyle çalışıyor.`,
+        'success',
+        undefined,
+        { senderName: 'Aracı Kurum Genel Merkezi', category: 'znc' }
+      );
+    },
+    [pushToast]
+  );
+
+  const dismissBrokerageDirector = useCallback((role: BrokerageDirectorRole) => {
+    const def = BROKERAGE_DIRECTORS.find((d) => d.role === role);
+    setState((prev) => {
+      const safe = hydrateZncFinanceState(prev.zncFinance);
+      const log: BrokerageActivityLog = {
+        id: `log_dir_fire_${role}_${Date.now()}`,
+        day: prev.day,
+        actor: prev.playerName,
+        role: 'Yönetim Kurulu Başkanı',
+        actionTr: `${def?.titleTr ?? role} kadrosu boşaltıldı.`,
+        actionEn: `Vacated ${def?.titleEn ?? role} seat.`,
+        tone: 'warning',
+        timestamp: Date.now(),
+      };
+      return {
+        ...prev,
+        zncFinance: {
+          ...safe,
+          directors: {
+            ...(safe.directors ?? { listing: 0, risk: 0, compliance: 0, cto: 0, vip: 0 }),
+            [role]: 0,
+          },
+          activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+        },
+      };
+    });
+  }, []);
+
+  const approveListingApplication = useCallback(
+    (applicationId: string) => {
+      const cur = stateRef.current;
+      const znc = hydrateZncFinanceState(cur.zncFinance);
+      if (!znc.established) return;
+      const app = (znc.listingQueue ?? []).find((a) => a.id === applicationId);
+      if (!app) return;
+      const metrics = calculateZncFinanceMetrics(znc);
+      if (metrics.activeListedCount >= metrics.maxAssetSlots) {
+        pushToast(
+          'Listeleme Kapasitesi Dolu',
+          `En fazla ${metrics.maxAssetSlots} aktif varlık listeleyebilirsiniz. Lisans yükseltin, Listeleme Direktörü atayın veya eski bir varlığı delist edin.`,
+          'error',
+          undefined,
+          { senderName: 'Listeleme Komitesi', category: 'znc', force: true }
+        );
+        return;
+      }
+
+      const listingDirLvl = znc.directors?.listing ?? 0;
+      const feeEarned = Math.round(
+        app.listingFeeTry * (metrics.managerDef?.listingFeeMult ?? 1) * (1 + listingDirLvl * 0.12)
+      );
+      const isRisky = app.riskScore >= 65;
+
+      setState((prev) => {
+        const safe = hydrateZncFinanceState(prev.zncFinance);
+        const remainingQueue = (safe.listingQueue ?? []).filter((a) => a.id !== applicationId);
+        const newAsset: BrokerageListedAsset = {
+          id: `la_${app.symbol}_${Date.now()}`,
+          symbol: app.symbol,
+          name: app.name,
+          category: app.category,
+          dailyVolumeTry: app.estDailyVolumeTry,
+          liquidityScore: Math.max(25, Math.min(99, app.auditScore)),
+          riskScore: app.riskScore,
+          status: 'active',
+          listedDay: prev.day,
+        };
+        const log: BrokerageActivityLog = {
+          id: `log_list_${Date.now()}`,
+          day: prev.day,
+          actor: prev.playerName,
+          role: 'Listeleme Komitesi',
+          actionTr: `${app.symbol} (${app.name}) borsada LİSTELENDİ! +${formatMoney(feeEarned, prev.currency, prev.usdTryRate, true)} listeleme ücreti kasaya aktarıldı.${isRisky ? ' (Yüksek risk uyarısı!)' : ''}`,
+          actionEn: `LISTED ${app.symbol} (${app.name}) for +${formatMoney(feeEarned, prev.currency, prev.usdTryRate, true)} listing fee.`,
+          tone: isRisky ? 'warning' : 'success',
+          timestamp: Date.now(),
+        };
+        return {
+          ...prev,
+          cashTry: prev.cashTry + feeEarned,
+          xp: prev.xp + 160,
+          zncFinance: {
+            ...safe,
+            totalEarnedTry: safe.totalEarnedTry + feeEarned,
+            complianceScore: Math.max(
+              20,
+              Math.min(100, (safe.complianceScore ?? 82) + (isRisky ? -10 : 2))
+            ),
+            reputationScore: Math.max(
+              35,
+              Math.min(100, safe.reputationScore + (isRisky ? -4 : 3))
+            ),
+            listedAssets: [newAsset, ...(safe.listedAssets ?? [])],
+            listingQueue: remainingQueue,
+            activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+          },
+        };
+      });
+      playFeedbackTone('profit', cur.soundEnabled);
+      pushToast(
+        `${app.symbol} Borsanızda Listelendi!`,
+        `+${formatMoney(feeEarned, cur.currency, cur.usdTryRate, true)} listeleme ücreti tahsil edildi.`,
+        isRisky ? 'info' : 'gold',
+        undefined,
+        { senderName: 'Listeleme Komitesi', category: 'znc' }
+      );
+    },
+    [pushToast]
+  );
+
+  const rejectListingApplication = useCallback(
+    (applicationId: string) => {
+      const cur = stateRef.current;
+      const znc = hydrateZncFinanceState(cur.zncFinance);
+      const app = (znc.listingQueue ?? []).find((a) => a.id === applicationId);
+      if (!app) return;
+      const wasRisky = app.riskScore >= 65;
+
+      setState((prev) => {
+        const safe = hydrateZncFinanceState(prev.zncFinance);
+        const remaining = (safe.listingQueue ?? []).filter((a) => a.id !== applicationId);
+        // Pull a fresh applicant if pool has more
+        const existingSyms = new Set([
+          ...(safe.listedAssets ?? []).map((a) => a.symbol),
+          ...remaining.map((q) => q.symbol),
+          app.symbol,
+        ]);
+        const nextCandidate = LISTING_CANDIDATE_POOL.find((c) => !existingSyms.has(c.symbol));
+        const nextQueue = nextCandidate
+          ? [...remaining, { ...nextCandidate, id: `${nextCandidate.id}_${Date.now()}` }]
+          : remaining;
+        const log: BrokerageActivityLog = {
+          id: `log_rej_${Date.now()}`,
+          day: prev.day,
+          actor: prev.playerName,
+          role: 'Listeleme Komitesi',
+          actionTr: `${app.symbol} listeleme başvurusu reddedildi.${wasRisky ? ' Yatırımcılar korundu (+4 SPK Uyum).' : ''}`,
+          actionEn: `Rejected ${app.symbol} listing application.${wasRisky ? ' (+4 Compliance)' : ''}`,
+          tone: wasRisky ? 'success' : 'info',
+          timestamp: Date.now(),
+        };
+        return {
+          ...prev,
+          zncFinance: {
+            ...safe,
+            complianceScore: Math.min(100, (safe.complianceScore ?? 82) + (wasRisky ? 4 : 0)),
+            reputationScore: Math.min(100, safe.reputationScore + (wasRisky ? 2 : 0)),
+            listingQueue: nextQueue,
+            activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const listCustomBrokerageAsset = useCallback(
+    (symbolRaw: string, nameRaw: string, category: BrokerageListedAsset['category']) => {
+      const cur = stateRef.current;
+      const znc = hydrateZncFinanceState(cur.zncFinance);
+      if (!znc.established) return;
+      const sym = symbolRaw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+      const name = nameRaw.trim().slice(0, 40) || sym;
+      if (!sym) return;
+
+      const metrics = calculateZncFinanceMetrics(znc);
+      if (metrics.activeListedCount >= metrics.maxAssetSlots) {
+        pushToast(
+          'Listeleme Kapasitesi Dolu',
+          `Maksimum ${metrics.maxAssetSlots} aktif varlık sınırına ulaştınız.`,
+          'error',
+          undefined,
+          { senderName: 'Listeleme Komitesi', category: 'znc', force: true }
+        );
+        return;
+      }
+
+      const already = (znc.listedAssets ?? []).find(
+        (a) => a.symbol === sym && a.status !== 'delisted'
+      );
+      if (already) {
+        pushToast(
+          `${sym} Zaten Listeli`,
+          'Bu sembol aracı kurumunuzda halihazırda işlem görüyor.',
+          'info',
+          undefined,
+          { senderName: 'Listeleme Komitesi', category: 'znc' }
+        );
+        return;
+      }
+
+      const setupCost = 35_000;
+      if (cur.cashTry < setupCost) {
+        pushToast(
+          'Yetersiz Likidite Maliyeti',
+          `Özel parite açılışı için ${formatMoney(setupCost, cur.currency, cur.usdTryRate, true)} likidite kurulum maliyeti gerekir.`,
+          'error',
+          undefined,
+          { senderName: 'Listeleme Komitesi', category: 'znc', force: true }
+        );
+        return;
+      }
+
+      setState((prev) => {
+        const safe = hydrateZncFinanceState(prev.zncFinance);
+        const newAsset: BrokerageListedAsset = {
+          id: `la_custom_${sym}_${Date.now()}`,
+          symbol: sym,
+          name,
+          category,
+          dailyVolumeTry: category === 'Meme / Yüksek Risk' ? 1_450_000 : 2_350_000,
+          liquidityScore: category === 'Meme / Yüksek Risk' ? 45 : 86,
+          riskScore: category === 'Meme / Yüksek Risk' ? 72 : 20,
+          status: 'active',
+          listedDay: prev.day,
+        };
+        const log: BrokerageActivityLog = {
+          id: `log_custom_list_${Date.now()}`,
+          day: prev.day,
+          actor: prev.playerName,
+          role: 'Listeleme Komitesi',
+          actionTr: `Özel tahta açıldı: ${sym} (${name}) aracı kurumunuzda işleme açıldı.`,
+          actionEn: `Opened custom trading pair: ${sym} (${name}) is now live on your brokerage.`,
+          tone: 'success',
+          timestamp: Date.now(),
+        };
+        return {
+          ...prev,
+          cashTry: prev.cashTry - setupCost,
+          xp: prev.xp + 120,
+          zncFinance: {
+            ...safe,
+            listedAssets: [newAsset, ...(safe.listedAssets ?? [])],
+            activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+          },
+        };
+      });
+      playFeedbackTone('buy', cur.soundEnabled);
+      pushToast(
+        `${sym} Tahtası İşleme Açıldı`,
+        'Yeni varlık yatırımcılarınıza sunuldu ve günlük hacim üretmeye başladı.',
+        'success',
+        undefined,
+        { senderName: 'Listeleme Komitesi', category: 'znc' }
+      );
+    },
+    [pushToast]
+  );
+
+  const setListedAssetStatus = useCallback(
+    (assetId: string, status: BrokerageAssetStatus) => {
+      const cur = stateRef.current;
+      const znc = hydrateZncFinanceState(cur.zncFinance);
+      const target = (znc.listedAssets ?? []).find((a) => a.id === assetId);
+      if (!target || target.status === status) return;
+
+      const isRisky = target.riskScore >= 60;
+      setState((prev) => {
+        const safe = hydrateZncFinanceState(prev.zncFinance);
+        const nextAssets = (safe.listedAssets ?? []).map((a) =>
+          a.id === assetId ? { ...a, status, promoActive: status === 'active' ? a.promoActive : false } : a
+        );
+        let compDelta = 0;
+        let repDelta = 0;
+        let actionTr = '';
+        let actionEn = '';
+        let tone: BrokerageActivityLog['tone'] = 'info';
+
+        if (status === 'delisted') {
+          compDelta = isRisky ? 8 : -2;
+          repDelta = isRisky ? 4 : -3;
+          actionTr = isRisky
+            ? `${target.symbol} yüksek risk nedeniyle DELİST edildi (+8 SPK Uyum, +4 İtibar).`
+            : `${target.symbol} borsadan DELİST edildi. Yatırımcı emirleri kapatıldı.`;
+          actionEn = isRisky
+            ? `DELISTED high-risk asset ${target.symbol} (+8 Compliance, +4 Rep).`
+            : `DELISTED ${target.symbol} from the brokerage order book.`;
+          tone = isRisky ? 'success' : 'danger';
+        } else if (status === 'monitoring') {
+          compDelta = isRisky ? 3 : 0;
+          actionTr = `${target.symbol} İzleme Listesine (ST / Risk Gözetimi) alındı.`;
+          actionEn = `Moved ${target.symbol} to Special Treatment (ST) monitoring.`;
+          tone = 'warning';
+        } else {
+          actionTr = `${target.symbol} yeniden AKTİF işlem tahtasına alındı.`;
+          actionEn = `Restored ${target.symbol} to ACTIVE trading status.`;
+          tone = 'success';
+        }
+
+        const log: BrokerageActivityLog = {
+          id: `log_asset_${Date.now()}`,
+          day: prev.day,
+          actor: prev.playerName,
+          role: 'Listeleme & Delist Komitesi',
+          actionTr,
+          actionEn,
+          tone,
+          timestamp: Date.now(),
+        };
+        return {
+          ...prev,
+          zncFinance: {
+            ...safe,
+            complianceScore: Math.max(20, Math.min(100, (safe.complianceScore ?? 82) + compDelta)),
+            reputationScore: Math.max(35, Math.min(100, safe.reputationScore + repDelta)),
+            listedAssets: nextAssets,
+            activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+          },
+        };
+      });
+      playFeedbackTone(status === 'delisted' && !isRisky ? 'sell' : 'buy', cur.soundEnabled);
+      pushToast(
+        status === 'delisted'
+          ? `${target.symbol} Delist Edildi`
+          : status === 'monitoring'
+            ? `${target.symbol} İzleme Listesinde`
+            : `${target.symbol} Aktif Edildi`,
+        status === 'delisted' && isRisky
+          ? 'Yüksek riskli varlık temizlendi — SPK uyum ve itibar puanınız yükseldi!'
+          : 'Tahta statüsü anında güncellendi.',
+        status === 'delisted' ? (isRisky ? 'success' : 'error') : 'info',
+        undefined,
+        { senderName: 'Listeleme & Delist Komitesi', category: 'znc' }
+      );
+    },
+    [pushToast]
+  );
+
+  const toggleListedAssetPromo = useCallback((assetId: string) => {
+    setState((prev) => {
+      const safe = hydrateZncFinanceState(prev.zncFinance);
+      const nextAssets = (safe.listedAssets ?? []).map((a) =>
+        a.id === assetId ? { ...a, promoActive: !a.promoActive } : a
+      );
+      return {
+        ...prev,
+        zncFinance: {
+          ...safe,
+          listedAssets: nextAssets,
+        },
+      };
+    });
+  }, []);
+
+  const setBrokerageFeeStructure = useCallback((makerBps: number, takerBps: number) => {
+    const safeMaker = Math.max(2, Math.min(30, Math.round(makerBps)));
+    const safeTaker = Math.max(5, Math.min(50, Math.round(takerBps)));
+    const blended = Math.round(safeMaker * 0.4 + safeTaker * 0.6);
+    setState((prev) => {
+      const safe = hydrateZncFinanceState(prev.zncFinance);
+      return {
+        ...prev,
+        zncFinance: {
+          ...safe,
+          makerFeeBps: safeMaker,
+          takerFeeBps: safeTaker,
+          commissionBps: blended,
+        },
+      };
+    });
+  }, []);
+
+  const setBrokerageMaxLeverage = useCallback(
+    (leverage: number) => {
+      const cur = stateRef.current;
+      const safe = hydrateZncFinanceState(cur.zncFinance);
+      const riskLvl = safe.directors?.risk ?? 0;
+      if (leverage >= 100 && riskLvl < 2) {
+        pushToast(
+          'Risk Direktörü Gerekli',
+          '100x+ müşteri kaldıracı açmak için Baş Risk Direktörünüzü en az Sv.2 yapmalısınız.',
+          'error',
+          undefined,
+          { senderName: 'Risk Yönetimi', category: 'znc', force: true }
+        );
+        return;
+      }
+      setState((prev) => {
+        const s = hydrateZncFinanceState(prev.zncFinance);
+        return {
+          ...prev,
+          zncFinance: {
+            ...s,
+            maxClientLeverage: leverage,
+          },
+        };
+      });
+    },
+    [pushToast]
+  );
+
+  const injectBrokerageInsuranceFund = useCallback(
+    (amountTry: number) => {
+      const cur = stateRef.current;
+      const amt = Math.max(25_000, Math.round(amountTry));
+      if (cur.cashTry < amt) {
+        pushToast(
+          'Yetersiz Nakit',
+          `Sigorta fonuna aktarım için ${formatMoney(amt, cur.currency, cur.usdTryRate, true)} gerekli.`,
+          'error',
+          undefined,
+          { senderName: 'Hazine Masası', category: 'znc', force: true }
+        );
+        return;
+      }
+      setState((prev) => {
+        const safe = hydrateZncFinanceState(prev.zncFinance);
+        const log: BrokerageActivityLog = {
+          id: `log_ins_${Date.now()}`,
+          day: prev.day,
+          actor: prev.playerName,
+          role: 'Hazine & Teminat',
+          actionTr: `Müşteri Sigorta Fonuna +${formatMoney(amt, prev.currency, prev.usdTryRate, true)} teminat eklendi (+3 İtibar, +3 Uyum).`,
+          actionEn: `Injected +${formatMoney(amt, prev.currency, prev.usdTryRate, true)} into Client Insurance Fund.`,
+          tone: 'success',
+          timestamp: Date.now(),
+        };
+        return {
+          ...prev,
+          cashTry: prev.cashTry - amt,
+          xp: prev.xp + 90,
+          zncFinance: {
+            ...safe,
+            insuranceFundTry: (safe.insuranceFundTry ?? 0) + amt,
+            reputationScore: Math.min(100, safe.reputationScore + 3),
+            complianceScore: Math.min(100, (safe.complianceScore ?? 82) + 3),
+            activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+          },
+        };
+      });
+      playFeedbackTone('buy', cur.soundEnabled);
+    },
+    [pushToast]
+  );
+
+  const toggleBrokerageWithdrawalsPaused = useCallback(() => {
+    setState((prev) => {
+      const safe = hydrateZncFinanceState(prev.zncFinance);
+      const nextPaused = !safe.withdrawalsPaused;
+      const log: BrokerageActivityLog = {
+        id: `log_wd_${Date.now()}`,
+        day: prev.day,
+        actor: prev.playerName,
+        role: 'Güvenlik Operasyonları',
+        actionTr: nextPaused
+          ? 'ACİL BAKIM: Müşteri çekimleri geçici olarak durduruldu (Hacim geçici düşer).'
+          : 'Müşteri yatırma/çekme kanalları yeniden normal akışa açıldı.',
+        actionEn: nextPaused
+          ? 'EMERGENCY MAINTENANCE: Client withdrawals paused.'
+          : 'Client deposit/withdrawal rails restored to normal.',
+        tone: nextPaused ? 'danger' : 'success',
+        timestamp: Date.now(),
+      };
+      return {
+        ...prev,
+        zncFinance: {
+          ...safe,
+          withdrawalsPaused: nextPaused,
+          activityLog: [log, ...(safe.activityLog ?? [])].slice(0, 35),
+        },
+      };
+    });
+  }, []);
+
+  const runBrokerageSpkAudit = useCallback(() => {
+    const cur = stateRef.current;
+    const safe = hydrateZncFinanceState(cur.zncFinance);
+    const cost = 65_000;
+    if (cur.cashTry < cost) {
+      pushToast(
+        'Yetersiz Denetim Bütçesi',
+        `Bağımsız Rezerv Kanıtı (Proof of Reserves) ve SPK denetimi için ${formatMoney(cost, cur.currency, cur.usdTryRate, true)} gerekli.`,
+        'error',
+        undefined,
+        { senderName: 'SPK Uyum Masası', category: 'znc', force: true }
+      );
+      return;
+    }
+    setState((prev) => {
+      const s = hydrateZncFinanceState(prev.zncFinance);
+      const log: BrokerageActivityLog = {
+        id: `log_audit_${Date.now()}`,
+        day: prev.day,
+        actor: 'Bağımsız Denetim Kurulu',
+        role: 'SPK & Proof of Reserves',
+        actionTr: '1:1 Rezerv Kanıtı (PoR) ve SPK bağımsız denetimi TAM NOT ile yayınlandı (+12 Uyum, +6 İtibar).',
+        actionEn: 'Published 1:1 Proof of Reserves & Independent Audit (+12 Compliance, +6 Rep).',
+        tone: 'success',
+        timestamp: Date.now(),
+      };
+      return {
+        ...prev,
+        cashTry: prev.cashTry - cost,
+        xp: prev.xp + 180,
+        zncFinance: {
+          ...s,
+          complianceScore: Math.min(100, (s.complianceScore ?? 82) + 12),
+          reputationScore: Math.min(100, s.reputationScore + 6),
+          lastAuditDay: prev.day,
+          activityLog: [log, ...(s.activityLog ?? [])].slice(0, 35),
+        },
+      };
+    });
+    playFeedbackTone('profit', cur.soundEnabled);
+    pushToast(
+      'Rezerv Kanıtı (PoR) Yayınlandı!',
+      'SPK Uyum Puanı +12, Kurum İtibarı +6 arttı.',
+      'gold',
+      undefined,
+      { senderName: 'SPK Uyum Masası', category: 'znc' }
+    );
+  }, [pushToast]);
+
+  const renameBrokerageCompany = useCallback((nameRaw: string) => {
+    const trimmed = nameRaw.trim().slice(0, 42);
+    if (!trimmed) return;
+    setState((prev) => {
+      const s = hydrateZncFinanceState(prev.zncFinance);
+      return {
+        ...prev,
+        zncFinance: {
+          ...s,
+          companyName: trimmed,
+        },
+      };
+    });
+  }, []);
+
+  // ============================================================================
+  // Customizable WhatsApp-Style Notification Preferences & Test Dispatch
+  // ============================================================================
+  const updateNotificationPrefs = useCallback(
+    (patch: Partial<NotificationPreferences>) => {
+      setState((prev) => ({
+        ...prev,
+        notificationPrefs: {
+          ...(prev.notificationPrefs ?? DEFAULT_NOTIFICATION_PREFS),
+          ...patch,
+        },
+      }));
+    },
+    []
+  );
+
+  const sendTestWhatsAppNotification = useCallback(() => {
+    const cur = stateRef.current;
+    const prefs = cur.notificationPrefs ?? DEFAULT_NOTIFICATION_PREFS;
+    const testMail: InboxEmail = {
+      id: `mail_test_${Date.now()}`,
+      senderName: prefs.customSenderTitle || 'ZncFinance & Selin Kaya',
+      senderRole: 'Canlı Bildirim Önizlemesi',
+      subject: 'WhatsApp Bildirim Önizlemesi Aktif',
+      category: 'balance',
+      body: `Merhaba ${cur.playerName}, tüm şirket mailleri, ZncFinance borsa raporları ve işlem bildirimleri artık özelleştirdiğiniz WhatsApp stilinde anlık olarak iletilmektedir.`,
+      metrics: [
+        { label: 'Görünüm', value: prefs.whatsappStyle ? 'WhatsApp Mesaj Kartı' : 'Klasik Kart', positive: true },
+        { label: 'Ekranda Kalma', value: `${prefs.popupDurationSec} sn`, positive: true },
+      ],
+      timestamp: Date.now(),
+      read: false,
+    };
+    setLatestExecutiveBanner(testMail);
+    if (executiveBannerTimerRef.current) {
+      clearTimeout(executiveBannerTimerRef.current);
+    }
+    executiveBannerTimerRef.current = setTimeout(() => {
+      setLatestExecutiveBanner((c) => (c?.id === testMail.id ? null : c));
+    }, Math.max(4000, (prefs.popupDurationSec || 7) * 1000));
+    playFeedbackTone('buy', cur.soundEnabled);
+  }, []);
+
+  // ============================================================================
+  // Game Arena Interactive Mini-Game Settlement (Blitz Prediction & Rocket Crash)
+  // ============================================================================
+  const settleArenaMiniGame = useCallback(
+    (gameTitle: string, stakeTry: number, payoutTry: number, xpReward: number, won: boolean) => {
+      const cur = stateRef.current;
+      const scaledPayout = won ? Math.round(payoutTry * skillBonuses.arenaPayoutMult) : payoutTry;
+      const scaledXp = Math.round(xpReward * skillBonuses.xpMult);
+      const netDelta = Math.round(scaledPayout - stakeTry);
+      setState((prev) => ({
+        ...prev,
+        cashTry: Math.max(0, prev.cashTry + netDelta),
+        xp: prev.xp + scaledXp,
+        arenaWins: won ? prev.arenaWins + 1 : prev.arenaWins,
+        arenaLosses: won ? prev.arenaLosses : prev.arenaLosses + 1,
+        arenaStreak: won ? prev.arenaStreak + 1 : 0,
+        comboStreak: won ? Math.min(25, (prev.comboStreak ?? 0) + 1) : 0,
+      }));
+      playFeedbackTone(won ? 'profit' : 'loss', cur.soundEnabled);
+      emitGameJuice(
+        won
+          ? `+${formatMoney(netDelta, cur.currency, cur.usdTryRate, true)}`
+          : formatMoney(netDelta, cur.currency, cur.usdTryRate, true),
+        won ? (netDelta >= 100_000 ? 'boss' : 'cash') : 'loss',
+        {
+          sublabel: `${gameTitle} · +${scaledXp} XP`,
+          confetti: won && netDelta >= 100_000,
+          playSynth: cur.soundEnabled,
+        }
+      );
+      pushToast(
+        won ? `${gameTitle}: Kazandın!` : `${gameTitle}: Kayıp`,
+        won
+          ? `+${formatMoney(netDelta, cur.currency, cur.usdTryRate, true)} net kâr ve +${scaledXp} XP eklendi.`
+          : `${formatMoney(netDelta, cur.currency, cur.usdTryRate, true)} teminat kapandı (+${scaledXp} XP).`,
+        won ? 'gold' : 'error',
+        undefined,
+        { senderName: 'BrokerAcademy Arena', category: 'trade' }
+      );
+    },
+    [pushToast, skillBonuses.arenaPayoutMult, skillBonuses.xpMult]
+  );
+
+  // ============================================================================
+  // Live Flash Catalyst Engine (Addictive Time-Limited Market Windows)
+  // ============================================================================
+  const FLASH_CATALYST_TEMPLATES = useMemo(
+    () => [
+      {
+        titleTr: 'Küresel Likidite Dalgası — Kripto & Teknoloji Rallisi',
+        titleEn: 'Global Liquidity Surge — Crypto & Tech Rally',
+        descTr: 'Kurumsal fon girişiyle BTC, SOL ve NVDA hacimleri patladı. Fırsat penceresi kapanmadan anlık kombo bonusu topla.',
+        descEn: 'Institutional inflows spiked BTC, SOL & NVDA volume. Claim the window bonus before it rotates.',
+        symbols: ['BTC', 'SOL', 'NVDA'],
+        bonusCashTry: 35_000,
+        bonusXp: 85,
+        multiplierLabel: '2.0x KOMBO',
+        actionKind: 'trade' as const,
+      },
+      {
+        titleTr: 'BIST 100 Yabancı Fon Akışı — Dev Blok Alımlar',
+        titleEn: 'BIST 100 Foreign Fund Inflow — Block Buys',
+        descTr: 'THYAO, ASELS ve GARAN tahtalarında güçlü alım emirleri birikti. Hızlı işlem yaparak serini yükselt.',
+        descEn: 'Heavy institutional bids stacked in THYAO, ASELS & GARAN. Trade now to extend your streak.',
+        symbols: ['THYAO', 'ASELS', 'GARAN'],
+        bonusCashTry: 42_000,
+        bonusXp: 95,
+        multiplierLabel: '1.8x PİYASA',
+        actionKind: 'trade' as const,
+      },
+      {
+        titleTr: 'ZncFinance İşlem Hacmi Patlaması — Ekstra Komisyon Penceresi',
+        titleEn: 'ZncFinance Volume Spike — Bonus Fee Window',
+        descTr: 'Küresel volatilite borsa hacmini zirveye taşıdı. Hemen komisyon teşvikini tahsil et ve temettünü büyüt.',
+        descEn: 'Global volatility pushed brokerage volume to peak levels. Claim the volume incentive immediately.',
+        symbols: ['ETH', 'GAUTRY', 'USDTRY'],
+        bonusCashTry: 55_000,
+        bonusXp: 110,
+        multiplierLabel: '2.2x BORSA',
+        actionKind: 'znc' as const,
+      },
+      {
+        titleTr: 'Balina Likidasyon Fırtınası — Arena Blitz Çarpanı',
+        titleEn: 'Whale Liquidation Wave — Arena Blitz Boost',
+        descTr: 'Kaldıraçlı piyasalarda sert dalgalanma yaşanıyor. Fiyat Blitz veya Rocket Crash ile anlık kazanç yakala.',
+        descEn: 'Sharp leverage sweeps hit the tape. Capture instant upside in Price Blitz or Rocket Crash.',
+        symbols: ['BTC', 'ETH', 'XRP'],
+        bonusCashTry: 48_000,
+        bonusXp: 100,
+        multiplierLabel: '1.9x ARENA',
+        actionKind: 'arena' as const,
+      },
+    ],
+    []
+  );
+
+  const [flashIdx, setFlashIdx] = useState<number>(0);
+  const [flashClaimedId, setFlashClaimedId] = useState<string | null>(null);
+  const [flashProgressPct, setFlashProgressPct] = useState<number>(12);
+
+  useEffect(() => {
+    const stepMs = 1000;
+    const cycleTicks = 42;
+    let tick = 5;
+    const timer = window.setInterval(() => {
+      tick += 1;
+      if (tick >= cycleTicks) {
+        tick = 0;
+        setFlashIdx((prev) => (prev + 1) % FLASH_CATALYST_TEMPLATES.length);
+        setFlashProgressPct(4);
+      } else {
+        setFlashProgressPct(Math.round((tick / cycleTicks) * 100));
+      }
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [FLASH_CATALYST_TEMPLATES.length]);
+
+  const activeFlashCatalyst: LiveFlashCatalyst = useMemo(() => {
+    const tpl = FLASH_CATALYST_TEMPLATES[flashIdx % FLASH_CATALYST_TEMPLATES.length];
+    const id = `flash_${flashIdx}_${Math.floor(state.day / 1)}`;
+    const scale = 1 + Math.min(4, Math.floor(state.xp / 2500) * 0.35);
+    return {
+      id,
+      ...tpl,
+      bonusCashTry: Math.round(tpl.bonusCashTry * scale * skillBonuses.flashBonusMult),
+      claimed: flashClaimedId === id,
+    };
+  }, [FLASH_CATALYST_TEMPLATES, flashIdx, flashClaimedId, state.day, state.xp, skillBonuses.flashBonusMult]);
+
+  const triggerNextFlashCatalyst = useCallback(() => {
+    setFlashIdx((prev) => (prev + 1) % FLASH_CATALYST_TEMPLATES.length);
+    setFlashProgressPct(6);
+  }, [FLASH_CATALYST_TEMPLATES.length]);
+
+  const claimFlashCatalystBonus = useCallback(() => {
+    const cur = stateRef.current;
+    if (activeFlashCatalyst.claimed) return;
+    const comboMult = 1 + Math.min(2.5, (cur.comboStreak ?? 0) * 0.12);
+    const totalCash = Math.round(activeFlashCatalyst.bonusCashTry * comboMult);
+    const totalXp = Math.round(activeFlashCatalyst.bonusXp * comboMult * skillBonuses.xpMult);
+    setFlashClaimedId(activeFlashCatalyst.id);
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry + totalCash,
+      xp: prev.xp + totalXp,
+      comboStreak: Math.min(25, (prev.comboStreak ?? 0) + 1),
+      flashDealsClaimed: (prev.flashDealsClaimed ?? 0) + 1,
+    }));
+    playFeedbackTone('profit', cur.soundEnabled);
+    emitGameJuice(`+${formatMoney(totalCash, cur.currency, cur.usdTryRate, true)}`, 'cash', {
+      sublabel: `Fırsat Penceresi (${comboMult.toFixed(1)}x) · +${totalXp} XP`,
+      playSynth: cur.soundEnabled,
+    });
+    pushToast(
+      `Fırsat Bonusu Alındı (${comboMult.toFixed(1)}x Kombo)`,
+      `+${formatMoney(totalCash, cur.currency, cur.usdTryRate, true)} nakit ve +${totalXp} XP kasana işlendi.`,
+      'gold',
+      undefined,
+      { senderName: 'Piyasa Fırsat Radarı', category: 'trade' }
+    );
+  }, [activeFlashCatalyst, pushToast, skillBonuses.xpMult]);
+
+  // ============================================================================
+  // CEO Report Executive Actions + Wealth Milestone Vault + Quick Momentum Quests
+  // ============================================================================
+  const claimCeoDailyBriefing = useCallback(() => {
+    const cur = stateRef.current;
+    if ((cur.lastCeoBriefingDay ?? 0) >= cur.day) {
+      pushToast(
+        'Bugünün CEO Raporu Onaylandı',
+        `Yeni günlük CEO brifingi Gün ${cur.day + 1} açılışında hazır olacak.`,
+        'info',
+        undefined,
+        { senderName: 'ZncFinance CEO Ofisi', category: 'znc', force: true }
+      );
+      return;
+    }
+    const execBonusTry = Math.round(
+      Math.max(
+        45_000,
+        Math.round((dailyPassiveIncomeTry + zncMetrics.estimatedDailyRevenueTry) * 0.35)
+      ) * skillBonuses.ceoBriefMult
+    );
+    const execXp = Math.round(140 * skillBonuses.xpMult);
+    const reportMail: InboxEmail = {
+      id: `ceo_brief_${Date.now()}`,
+      senderName: 'ZncFinance CEO Raporu',
+      senderRole: 'Kurumsal Yönetim Kurulu',
+      subject: `Gün ${cur.day} CEO Performans Brifingi Onaylandı`,
+      category: 'balance',
+      body: `${cur.holdingName} ve ZncFinance Borsa A.Ş. günlük yönetici raporu onaylandı. Ekip performansı, borsa hacmi ve net kâr marjı ışığında +${formatMoney(execBonusTry, cur.currency, cur.usdTryRate, true)} yönetici primi kasaya aktarıldı.`,
+      metrics: [
+        { label: 'CEO Primi', value: `+${formatMoney(execBonusTry, cur.currency, cur.usdTryRate, true)}`, positive: true },
+        { label: 'ZncFinance İtibar', value: `${Math.min(100, (cur.zncFinance?.reputationScore ?? 50) + 3)}/100`, positive: true },
+      ],
+      timestamp: Date.now(),
+      read: false,
+    };
+
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry + execBonusTry,
+      xp: prev.xp + execXp,
+      creditScore: Math.min(999, prev.creditScore + 5),
+      comboStreak: Math.min(25, (prev.comboStreak ?? 0) + 1),
+      lastCeoBriefingDay: prev.day,
+      zncFinance: {
+        ...(prev.zncFinance ?? createInitialZncFinanceState()),
+        reputationScore: Math.min(100, (prev.zncFinance?.reputationScore ?? 50) + 3),
+      },
+      inboxEmails: [reportMail, ...prev.inboxEmails].slice(0, 40),
+    }));
+    emitGameJuice(`+${formatMoney(execBonusTry, cur.currency, cur.usdTryRate, true)}`, 'cash', {
+      sublabel: `CEO Brifingi Onaylandı · +${execXp} XP`,
+      confetti: true,
+      playSynth: cur.soundEnabled,
+    });
+    const prefs = cur.notificationPrefs ?? DEFAULT_NOTIFICATION_PREFS;
+    if (cur.notificationsEnabled && prefs.allowZncFinanceReports) {
+      setLatestExecutiveBanner(reportMail);
+      if (executiveBannerTimerRef.current) clearTimeout(executiveBannerTimerRef.current);
+      executiveBannerTimerRef.current = setTimeout(() => {
+        setLatestExecutiveBanner((c) => (c?.id === reportMail.id ? null : c));
+      }, Math.max(4000, (prefs.popupDurationSec || 7) * 1000));
+    }
+    playFeedbackTone('profit', cur.soundEnabled);
+  }, [dailyPassiveIncomeTry, zncMetrics.estimatedDailyRevenueTry, pushToast, skillBonuses.ceoBriefMult, skillBonuses.xpMult]);
+
+  const boostAllEmployeesMorale = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.employees.length === 0) return;
+    const totalCost = cur.employees.length * 14_000;
+    if (cur.cashTry < totalCost) {
+      pushToast(
+        'Yetersiz Prim Bütçesi',
+        `Ekip motivasyon primi için ${formatMoney(totalCost, cur.currency, cur.usdTryRate, true)} gerekiyor.`,
+        'error',
+        undefined,
+        { senderName: 'ZncFinance İK Direktörlüğü', category: 'znc', force: true }
+      );
+      return;
+    }
+    setState((prev) => ({
+      ...prev,
+      cashTry: prev.cashTry - totalCost,
+      xp: prev.xp + 65,
+      employees: prev.employees.map((e) => ({
+        ...e,
+        morale: Math.min(100, e.morale + 15),
+        winRate: Math.min(86, Number((e.winRate + 0.8).toFixed(1))),
+        bonusesPaidTry: e.bonusesPaidTry + 14_000,
+      })),
+    }));
+    playFeedbackTone('buy', cur.soundEnabled);
+    emitGameJuice('+15 EKİP MORALİ', 'xp', {
+      sublabel: `${cur.employees.length} Broker Performansı Yükseldi`,
+      playSynth: cur.soundEnabled,
+    });
+    pushToast(
+      `Ekip Motivasyonu Zirvede (+15 Moral)`,
+      `${cur.employees.length} çalışana prim dağıtıldı. Kazanma oranları ve günlük verimlilik arttı!`,
+      'success',
+      undefined,
+      { senderName: 'ZncFinance CEO Ofisi', category: 'znc' }
+    );
+  }, [pushToast]);
+
+  const claimWealthMilestone = useCallback(
+    (milestoneTry: number, rewardTry: number, rewardXp: number) => {
+      const cur = stateRef.current;
+      const claimed = cur.claimedWealthMilestones ?? [];
+      if (claimed.includes(milestoneTry)) return;
+      if (netWorthTry < milestoneTry) return;
+      const scaledXp = Math.round(rewardXp * skillBonuses.xpMult);
+      setState((prev) => ({
+        ...prev,
+        cashTry: prev.cashTry + rewardTry,
+        xp: prev.xp + scaledXp,
+        creditScore: Math.min(999, prev.creditScore + 12),
+        comboStreak: Math.min(25, (prev.comboStreak ?? 0) + 2),
+        claimedWealthMilestones: [...(prev.claimedWealthMilestones ?? []), milestoneTry],
+      }));
+      playFeedbackTone('profit', cur.soundEnabled);
+      emitGameJuice(`+${formatMoney(rewardTry, cur.currency, cur.usdTryRate, true)}`, 'boss', {
+        sublabel: `Servet Sandığı Açıldı · +${scaledXp} XP`,
+        confetti: true,
+        playSynth: cur.soundEnabled,
+      });
+      pushToast(
+        `Servet Sandığı Açıldı!`,
+        `${formatMoney(milestoneTry, cur.currency, cur.usdTryRate, true)} kilometre taşı ödülü: +${formatMoney(rewardTry, cur.currency, cur.usdTryRate, true)} & +${scaledXp} XP.`,
+        'gold',
+        undefined,
+        { senderName: 'BrokerAcademy Hazine', category: 'trade' }
+      );
+    },
+    [netWorthTry, pushToast, skillBonuses.xpMult]
+  );
+
+  const claimQuickMomentumQuest = useCallback(
+    (questId: string, rewardTry: number, rewardXp: number) => {
+      const cur = stateRef.current;
+      if (cur.claimedMissionIds.includes(questId)) return;
+      const comboMult = 1 + Math.min(1.8, (cur.comboStreak ?? 0) * 0.1);
+      const finalCash = Math.round(rewardTry * comboMult * skillBonuses.flashBonusMult);
+      const finalXp = Math.round(rewardXp * comboMult * skillBonuses.xpMult);
+      setState((prev) => ({
+        ...prev,
+        cashTry: prev.cashTry + finalCash,
+        xp: prev.xp + finalXp,
+        comboStreak: Math.min(25, (prev.comboStreak ?? 0) + 1),
+        claimedMissionIds: [...prev.claimedMissionIds, questId],
+      }));
+      playFeedbackTone('profit', cur.soundEnabled);
+      emitGameJuice(`+${formatMoney(finalCash, cur.currency, cur.usdTryRate, true)}`, 'cash', {
+        sublabel: `Momentum Görevi · +${finalXp} XP`,
+        playSynth: cur.soundEnabled,
+      });
+      pushToast(
+        `Momentum Görevi Tamamlandı!`,
+        `+${formatMoney(finalCash, cur.currency, cur.usdTryRate, true)} nakit ve +${finalXp} XP (${comboMult.toFixed(1)}x seri çarpanı).`,
+        'gold',
+        undefined,
+        { senderName: 'BrokerAcademy Görevler', category: 'trade' }
+      );
+    },
+    [pushToast, skillBonuses.flashBonusMult, skillBonuses.xpMult]
+  );
+
+  // ============================================================================
+  // RPG Skill Tree Upgrade + Whale Boss Raid Victory + Empire Prestige Ascension
+  // ============================================================================
+  const upgradeSkillNode = useCallback(
+    (skillId: string) => {
+      const cur = stateRef.current;
+      const node = SKILL_TREE_NODES.find((n) => n.id === skillId);
+      if (!node) return;
+      const curLv = cur.skillLevels?.[skillId] ?? 0;
+      if (curLv >= node.maxLevel) return;
+      if (availableSkillPoints < node.costPerLevel) {
+        pushToast(
+          'Yetersiz Yetenek Puanı (SP)',
+          `${node.nameTr} için ${node.costPerLevel} SP gerekli. Seviye atlayarak veya Boss yenerek SP kazanabilirsin.`,
+          'error',
+          undefined,
+          { senderName: 'Broker Yetenek Ağacı', category: 'trade', force: true }
+        );
+        return;
+      }
+      setState((prev) => ({
+        ...prev,
+        skillLevels: {
+          ...(prev.skillLevels ?? {}),
+          [skillId]: curLv + 1,
+        },
+      }));
+      emitGameJuice(`${node.nameTr} Sv.${curLv + 1}`, 'xp', {
+        sublabel: node.effectLabelTr(curLv + 1),
+        playSynth: cur.soundEnabled,
+      });
+      pushToast(
+        `Yetenek Yükseltildi: ${node.nameTr}`,
+        `Kalıcı Etki: ${node.effectLabelTr(curLv + 1)}`,
+        'gold',
+        undefined,
+        { senderName: 'Broker Yetenek Ağacı', category: 'trade' }
+      );
+    },
+    [availableSkillPoints, pushToast]
+  );
+
+  const recordBossVictory = useCallback(
+    (bossId: string, bossName: string, baseRewardTry: number, baseRewardXp: number, bonusSp: number) => {
+      const cur = stateRef.current;
+      const alreadyDefeated = (cur.defeatedBossIds ?? []).includes(bossId);
+      const rewardTry = Math.round(baseRewardTry * skillBonuses.bossLootMult);
+      const rewardXp = Math.round(baseRewardXp * skillBonuses.xpMult);
+      const awardedSp = alreadyDefeated ? 0 : bonusSp;
+
+      setState((prev) => ({
+        ...prev,
+        cashTry: prev.cashTry + rewardTry,
+        xp: prev.xp + rewardXp,
+        arenaWins: prev.arenaWins + 1,
+        arenaStreak: prev.arenaStreak + 1,
+        comboStreak: Math.min(25, (prev.comboStreak ?? 0) + 2),
+        bonusSkillPoints: (prev.bonusSkillPoints ?? 0) + awardedSp,
+        defeatedBossIds: alreadyDefeated
+          ? prev.defeatedBossIds ?? [bossId]
+          : [...(prev.defeatedBossIds ?? []), bossId],
+      }));
+
+      emitGameJuice(`${bossName} YENİLDİ!`, 'boss', {
+        sublabel: `+${formatMoney(rewardTry, cur.currency, cur.usdTryRate, true)} · +${rewardXp} XP${awardedSp > 0 ? ` · +${awardedSp} SP` : ''}`,
+        confetti: true,
+        playSynth: cur.soundEnabled,
+      });
+      pushToast(
+        `Boss Zaferi: ${bossName}`,
+        `+${formatMoney(rewardTry, cur.currency, cur.usdTryRate, true)} ganimet${awardedSp > 0 ? ` ve +${awardedSp} Yetenek Puanı (SP)` : ''} kazanıldı!`,
+        'gold',
+        undefined,
+        { senderName: 'Balina Boss Arenası', category: 'trade' }
+      );
+    },
+    [pushToast, skillBonuses.bossLootMult, skillBonuses.xpMult]
+  );
+
+  const triggerPrestigeAscension = useCallback(() => {
+    const cur = stateRef.current;
+    const nextPrestige = (cur.prestigeLevel ?? 0) + 1;
+    const reqTry = PRESTIGE_REQUIREMENT_TRY * Math.pow(2.5, cur.prestigeLevel ?? 0);
+    if (netWorthTry < reqTry) {
+      pushToast(
+        'Prestij Eşiği Henüz Dolmadı',
+        `Prestij ${nextPrestige} için en az ${formatMoney(reqTry, cur.currency, cur.usdTryRate, true)} Net Servet gerekli.`,
+        'error',
+        undefined,
+        { senderName: 'İmparatorluk Prestij', category: 'trade', force: true }
+      );
+      return;
+    }
+
+    const prestigeStarterCash = 500_000 * (nextPrestige + 1);
+    setState((prev) => ({
+      ...prev,
+      prestigeLevel: nextPrestige,
+      cashTry: prestigeStarterCash,
+      holdings: {},
+      positions: [],
+      pendingOrders: [],
+      activeLoans: [],
+      vaultDeposits: [],
+      ownedCompanies: {},
+      ownedMiningRigs: {},
+      creditScore: Math.min(999, Math.max(820, prev.creditScore + 50)),
+      xp: prev.xp + 2_500 * nextPrestige,
+    }));
+
+    emitGameJuice(`PRESTİJ ${nextPrestige} YÜKSELİŞİ!`, 'boss', {
+      sublabel: `Kalıcı +${nextPrestige * 50}% Gelir & XP Çarpanı · +3 SP`,
+      confetti: true,
+      playSynth: cur.soundEnabled,
+    });
+    pushToast(
+      `Küresel Prestij ${nextPrestige} Aktif!`,
+      `Tüm gelirlerin, ZncFinance kazançların ve XP hızın kalıcı olarak +${nextPrestige * 50}% arttı!`,
+      'gold',
+      undefined,
+      { senderName: 'İmparatorluk Prestij', category: 'znc', force: true }
+    );
+  }, [netWorthTry, pushToast]);
 
   return {
     state,
@@ -7072,6 +9352,45 @@ export function useGameEngine() {
     binanceConnected,
     dayProgressPct,
     daySecondsRemaining,
+    zncMetrics,
+    skillBonuses,
+    availableSkillPoints,
+    upgradeSkillNode,
+    recordBossVictory,
+    triggerPrestigeAscension,
+    establishZncFinance,
+    upgradeZncLicense,
+    upgradeZncDesk,
+    setZncCommissionBps,
+    runZncMarketingCampaign,
+    collectZncFinanceDividends,
+    appointBrokerageManager,
+    toggleBrokerageAutoManage,
+    setBrokeragePolicyStance,
+    hireOrUpgradeBrokerageDirector,
+    dismissBrokerageDirector,
+    approveListingApplication,
+    rejectListingApplication,
+    listCustomBrokerageAsset,
+    setListedAssetStatus,
+    toggleListedAssetPromo,
+    setBrokerageFeeStructure,
+    setBrokerageMaxLeverage,
+    injectBrokerageInsuranceFund,
+    toggleBrokerageWithdrawalsPaused,
+    runBrokerageSpkAudit,
+    renameBrokerageCompany,
+    updateNotificationPrefs,
+    sendTestWhatsAppNotification,
+    settleArenaMiniGame,
+    activeFlashCatalyst,
+    flashProgressPct,
+    triggerNextFlashCatalyst,
+    claimFlashCatalystBonus,
+    claimCeoDailyBriefing,
+    boostAllEmployeesMorale,
+    claimWealthMilestone,
+    claimQuickMomentumQuest,
     toasts,
     notifications,
     unreadNotificationsCount,
@@ -7105,6 +9424,7 @@ export function useGameEngine() {
     toggleWatchlist,
     addPriceAlert,
     removePriceAlert,
+    clearTriggeredPriceAlerts,
     upgradeOffice,
     buyOrUpgradeCompany,
     buyLuxuryItem,
@@ -7124,6 +9444,15 @@ export function useGameEngine() {
     setDataFeedMode,
     updatePlayerName,
     setSubscriptionTier,
+    setAppMode,
+    purchaseAdRemoval,
+    claimRewardedAdBonus,
+    hasPaidMembership: state.subscriptionTier === 'pro' || state.subscriptionTier === 'vip',
+    isAdFree:
+      state.adsRemoved ||
+      state.subscriptionTier === 'pro' ||
+      state.subscriptionTier === 'vip' ||
+      state.ownedStoreItems.includes('pack_remove_ads'),
     purchaseStorePack,
     claimDailyCheckIn,
     claimDailyMission,
@@ -7177,6 +9506,11 @@ export function useGameEngine() {
     distributeIpoDividend,
     executeShareBuyback,
     executeSecondaryOffering,
+    executeBonusSplit,
+    executeRightsIssue,
+    toggleAutoKap,
+    publishManualKap,
+    refreshSymbolQuote,
     addJournalEntry,
     deleteJournalEntry,
     // Game Arena exports

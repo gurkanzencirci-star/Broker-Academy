@@ -8,10 +8,12 @@ import {
   CandlestickChart,
   CheckCircle2,
   Cpu,
+  Crown,
   FileBarChart2,
   FlaskConical,
   Grid2x2,
   Layers,
+  Lock,
   Plus,
   Radar,
   Search,
@@ -41,13 +43,25 @@ import { BacktestLabView } from './BacktestLabView';
 import { BinanceFuturesTerminal } from './BinanceFuturesTerminal';
 import { CopyTradeView } from './CopyTradeView';
 import { MarketScannerView } from './MarketScannerView';
+import { triggerPaywallModal } from './MonetizationAndAds';
 import { MultiChartView } from './MultiChartView';
 import { OptionsDeskView } from './OptionsDeskView';
 import { PairCommentsSection } from './PairCommentsSection';
 import { PortfolioReportView } from './PortfolioReportView';
+import { ProRiskCalculatorModal } from './ProRiskCalculatorModal';
+import { PropFundChallengeView } from './PropFundChallengeView';
 import { QuantAnalyticsView } from './QuantAnalyticsView';
 import { RiskCalculatorView } from './RiskCalculatorView';
 import { TradingBotsAndIpoView } from './TradingBotsAndIpoView';
+
+const PRO_ONLY_TRADE_TABS = new Set<TradeSubTab>([
+  'options',
+  'quant',
+  'bots',
+  'multichart',
+  'backtest',
+  'copytrade',
+]);
 
 interface TradeHubViewProps {
   engine: GameEngine;
@@ -77,6 +91,15 @@ const TRADE_MODULES: {
     tagEn: '125x Live',
     icon: CandlestickChart,
     tint: 'bg-amber-50 text-amber-600 border-amber-200',
+  },
+  {
+    id: 'propfund',
+    labelTr: 'Prop Fon & Hedge',
+    labelEn: 'Prop & Hedge Fund',
+    tagTr: '250M ₺ · 2/20',
+    tagEn: '250M ₺ · 2/20',
+    icon: Crown,
+    tint: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   },
   {
     id: 'options',
@@ -208,6 +231,7 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
 
   const [activeTab, setActiveTab] = useState<TradeSubTab>(initialTab);
   const [selectedSymbol, setSelectedSymbol] = useState<string>(initialSymbol || 'BTC');
+  const [quickRiskCalcOpen, setQuickRiskCalcOpen] = useState(false);
 
   // Signals & Baskets state
   const [signalFilter, setSignalFilter] = useState<'Tümü' | 'AL' | 'SAT'>('Tümü');
@@ -225,20 +249,48 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
     }
   };
 
-  // Sync external navigation props reliably every time a coin is clicked anywhere in the app
+  const isProModeActive = engine.hasPaidMembership && state.appMode === 'pro';
+
+  const handleSelectTab = (tab: TradeSubTab) => {
+    if (!isProModeActive && PRO_ONLY_TRADE_TABS.has(tab)) {
+      triggerPaywallModal('pro_mode');
+      return;
+    }
+    setActiveTab(tab);
+  };
+
+  useEffect(() => {
+    if (!isProModeActive && PRO_ONLY_TRADE_TABS.has(activeTab)) {
+      setActiveTab('terminal');
+    }
+  }, [isProModeActive, activeTab]);
+
   useEffect(() => {
     if (initialSymbol && marketMap[initialSymbol]) {
       setSelectedSymbol(initialSymbol);
-      if (initialTab) setActiveTab(initialTab);
+      if (initialTab) {
+        if (!isProModeActive && PRO_ONLY_TRADE_TABS.has(initialTab)) {
+          setActiveTab('terminal');
+        } else {
+          setActiveTab(initialTab);
+        }
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialSymbol, selectionNonce]);
 
   useEffect(() => {
-    if (initialTab) setActiveTab(initialTab);
-  }, [initialTab]);
+    if (initialTab) {
+      if (!isProModeActive && PRO_ONLY_TRADE_TABS.has(initialTab)) {
+        triggerPaywallModal('pro_mode');
+        setActiveTab('terminal');
+      } else {
+        setActiveTab(initialTab);
+      }
+    }
+  }, [initialTab, isProModeActive]);
 
-  const { t } = useAppSettings();
+  const { t, maskMoney } = useAppSettings();
 
   // Live 1:1 BIST 100 composite benchmark (falls back to BIST average only while syncing)
   const bistIndex = useMemo(() => {
@@ -272,15 +324,19 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
     subtitleEn: string;
     tabs: TradeSubTab[];
     icon: React.ComponentType<{ className?: string }>;
+    image: string;
+    accent: string;
   }[] = [
     {
       id: 'desk',
-      titleTr: 'İşlem Terminali',
-      titleEn: 'Trading Desk',
-      subtitleTr: '125x Vadeli, Spot, 4x Grafik & Risk',
-      subtitleEn: '125x Futures, Spot, Multi-Chart & Calc',
-      tabs: ['terminal', 'multichart', 'calculator'],
+      titleTr: 'İşlem & Prop Masası',
+      titleEn: 'Trading & Prop Desk',
+      subtitleTr: '125x Vadeli, Prop Sınavı, Hedge Fon & Grafik',
+      subtitleEn: '125x Futures, Prop Exam, Hedge Fund & Chart',
+      tabs: ['terminal', 'propfund', 'multichart', 'calculator'],
       icon: CandlestickChart,
+      image: APP_IMAGES.propFundDesk,
+      accent: '#FCD535',
     },
     {
       id: 'derivatives',
@@ -290,6 +346,8 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
       subtitleEn: 'Options, Grid Bots, IPO & Copy Trade',
       tabs: ['options', 'bots', 'copytrade'],
       icon: Bot,
+      image: APP_IMAGES.optionsDesk,
+      accent: '#A855F7',
     },
     {
       id: 'analytics',
@@ -299,6 +357,8 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
       subtitleEn: 'Live Signals, Scanner, Quant & Research',
       tabs: ['signals', 'scanner', 'quant', 'analyses'],
       icon: Cpu,
+      image: APP_IMAGES.signalsBanner,
+      accent: '#38BDF8',
     },
     {
       id: 'portfolio',
@@ -308,6 +368,8 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
       subtitleEn: 'P&L Report, Theme Baskets & Backtest',
       tabs: ['portfolio', 'baskets', 'backtest'],
       icon: Briefcase,
+      image: APP_IMAGES.wealthBaskets,
+      accent: '#0ECB81',
     },
   ];
 
@@ -317,65 +379,91 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
   const usdQuote = marketMap['USDTRY'];
 
   return (
-    <div className="space-y-4 animate-page-enter">
-      {/* Clean Institutional Exchange Header & 4-Workspace Switcher */}
-      <div className="quiet-card rounded-2xl overflow-hidden">
-        {/* Top Market Benchmark & Feed Control Row */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-100 dark:border-[#232A36] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-9 h-9 rounded-xl bg-slate-900 dark:bg-[#1E2532] text-[#FCD535] border border-amber-400/35 flex items-center justify-center shrink-0">
-              <CandlestickChart className="w-4 h-4" />
-            </span>
-            <div className="leading-tight min-w-0">
-              <div className="font-display font-extrabold text-sm sm:text-base text-slate-900 dark:text-white truncate">
-                {t('Profesyonel Borsa & Vadeli İşlem Masası', 'Institutional Exchange & Derivatives Desk')}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-[#848E9C] truncate">
-                {t(
-                  'BIST hisseleri yerel ₺ TL · Kripto & Küresel pariteler 1:1 canlı senkronize',
-                  'BIST stocks quoted natively in ₺ TRY · Crypto & Global pairs synced 1:1 live'
-                )}
-              </div>
-            </div>
+    <div className="space-y-3.5 animate-page-enter">
+      {/* =====================================================================
+          SLEEK INSTITUTIONAL EXCHANGE COMMAND BAR (Minimal Chrome, Max Chart Area)
+          ===================================================================== */}
+      <div className="rounded-2xl bg-[#0C111B] border border-white/[0.08] overflow-hidden">
+        {/* Row 1: Workspace Pillars + Live Benchmarks + Feed & Risk Controls */}
+        <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5">
+          {/* Left: 4 Exchange Workspaces */}
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            {WORKSPACE_GROUPS.map((grp) => {
+              const Icon = grp.icon;
+              const isSelected = activeGroupObj.id === grp.id;
+              const badgeText =
+                grp.id === 'desk' && state.positions.length > 0
+                  ? `${state.positions.length}`
+                  : grp.id === 'derivatives' &&
+                    state.gridBots.filter((b) => b.status === 'active').length > 0
+                  ? `${state.gridBots.filter((b) => b.status === 'active').length}`
+                  : null;
+              const allGroupTabsPro = grp.tabs.every((tabId) => PRO_ONLY_TRADE_TABS.has(tabId));
+              const groupLocked = !isProModeActive && allGroupTabsPro;
+
+              return (
+                <button
+                  key={grp.id}
+                  type="button"
+                  onClick={() => {
+                    if (groupLocked) {
+                      triggerPaywallModal('pro_mode');
+                      return;
+                    }
+                    if (!grp.tabs.includes(activeTab)) {
+                      const firstAllowed =
+                        grp.tabs.find((tabId) => isProModeActive || !PRO_ONLY_TRADE_TABS.has(tabId)) ??
+                        'terminal';
+                      handleSelectTab(firstAllowed);
+                    }
+                  }}
+                  className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
+                    isSelected
+                      ? 'bg-[#172033] text-[#F5D37A] border-[#F5D37A]/40'
+                      : 'bg-transparent border-transparent text-[#8D98A9] hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  {groupLocked ? (
+                    <Lock className="w-3.5 h-3.5 text-[#F5D37A]" />
+                  ) : (
+                    <Icon className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t(grp.titleTr, grp.titleEn)}</span>
+                  {badgeText && (
+                    <span className="px-1.5 py-0.5 rounded bg-[#0ECB81]/20 text-[#0ECB81] font-mono text-[10px] font-extrabold tabular-nums leading-none">
+                      {badgeText}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Live Benchmarks Strip */}
-            <div className="hidden xl:flex items-center gap-3 px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0E1219] border border-slate-200/80 dark:border-[#232A36] text-[11px] font-mono tabular-nums">
+          {/* Right: Benchmarks + Cash + Risk Calc + Live Feed */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="hidden 2xl:flex items-center gap-3 px-3 h-8 rounded-lg bg-[#070A10] border border-white/[0.06] text-[11px] font-mono tabular-nums">
               <span className="flex items-center gap-1.5">
-                <span className="font-sans text-[10px] font-bold text-slate-400">BIST 100</span>
-                <span className="font-bold text-slate-900 dark:text-white">
+                <span className="font-sans text-[10px] font-semibold text-[#7D8899]">BIST 100</span>
+                <span className="font-bold text-white">
                   {bistIndex.pts.toLocaleString('tr-TR', { maximumFractionDigits: 1 })}
                 </span>
-                <span
-                  className={
-                    bistIndex.changePct >= 0
-                      ? 'text-emerald-600 dark:text-[#0ECB81] font-bold'
-                      : 'text-rose-600 dark:text-[#F6465D] font-bold'
-                  }
-                >
+                <span className={bistIndex.changePct >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'}>
                   {formatPct(bistIndex.changePct)}
                 </span>
               </span>
               {btcQuote && (
                 <>
-                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-white/15">|</span>
                   <button
                     type="button"
                     onClick={() => selectCoin('BTC', true)}
                     className="flex items-center gap-1.5 hover:opacity-80 cursor-pointer"
                   >
-                    <span className="font-sans text-[10px] font-bold text-slate-400">BTC</span>
-                    <span className="font-bold text-slate-900 dark:text-white">
+                    <span className="font-sans text-[10px] font-semibold text-[#7D8899]">BTC</span>
+                    <span className="font-bold text-white">
                       {formatInstrumentPrice(btcQuote.priceTry, btcQuote, state.currency, state.usdTryRate)}
                     </span>
-                    <span
-                      className={
-                        btcQuote.change24h >= 0
-                          ? 'text-emerald-600 dark:text-[#0ECB81] font-bold'
-                          : 'text-rose-600 dark:text-[#F6465D] font-bold'
-                      }
-                    >
+                    <span className={btcQuote.change24h >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'}>
                       {formatPct(btcQuote.change24h)}
                     </span>
                   </button>
@@ -383,142 +471,115 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
               )}
               {usdQuote && (
                 <>
-                  <span className="text-slate-300 dark:text-slate-700">|</span>
+                  <span className="text-white/15">|</span>
                   <span className="flex items-center gap-1">
-                    <span className="font-sans text-[10px] font-bold text-slate-400">USD/TRY</span>
-                    <span className="font-bold text-slate-900 dark:text-white">
-                      {state.usdTryRate.toFixed(2)} ₺
-                    </span>
+                    <span className="font-sans text-[10px] font-semibold text-[#7D8899]">USD/TRY</span>
+                    <span className="font-bold text-white">{state.usdTryRate.toFixed(2)} ₺</span>
                   </span>
                 </>
               )}
             </div>
 
-            <div className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0E1219] border border-slate-200/80 dark:border-[#232A36] text-[11px] font-mono tabular-nums flex items-center gap-1.5">
-              <span className="font-sans text-[10px] text-slate-500">{t('Kasa', 'Cash')}:</span>
-              <span className="font-bold text-slate-900 dark:text-[#FCD535]">
-                {formatMoney(state.cashTry, state.currency, state.usdTryRate, true)}
+            <div className="h-8 px-2.5 rounded-lg bg-[#070A10] border border-white/[0.06] text-[11px] font-mono tabular-nums flex items-center gap-1.5">
+              <span className="font-sans text-[10px] text-[#7D8899]">{t('Kasa', 'Cash')}</span>
+              <span className="font-bold text-[#F5D37A]">
+                {maskMoney(formatMoney(state.cashTry, state.currency, state.usdTryRate, true))}
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={() => setQuickRiskCalcOpen(true)}
+              className="h-8 px-2.5 rounded-lg bg-[#141C2B] hover:bg-[#1C273D] border border-[#F5D37A]/30 text-[11px] font-bold text-[#F5D37A] flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+            >
+              <Calculator className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{t('Risk Hesapla', 'Risk Calc')}</span>
+            </button>
 
             <button
               type="button"
               onClick={() =>
                 setDataFeedMode(state.dataFeedMode === 'binance' ? 'simulation' : 'binance')
               }
-              className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#0E1219] border border-slate-200/80 dark:border-[#232A36] hover:border-amber-400 text-[11px] font-bold text-slate-800 dark:text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="h-8 px-2.5 rounded-lg bg-[#070A10] border border-white/[0.08] hover:border-[#F5D37A]/45 text-[11px] font-semibold text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
             >
               {state.dataFeedMode === 'binance' ? (
                 <>
-                  <Wifi
-                    className={`w-3.5 h-3.5 ${
-                      binanceConnected ? 'text-emerald-600 dark:text-[#0ECB81]' : 'text-amber-600'
-                    }`}
-                  />
-                  <span>
-                    {binanceConnected
-                      ? t('1:1 Canlı Veri', '1:1 Live Feed')
-                      : t('Bağlanıyor', 'Connecting')}
+                  <Wifi className={`w-3.5 h-3.5 ${binanceConnected ? 'text-[#0ECB81]' : 'text-[#F5D37A]'}`} />
+                  <span className="hidden sm:inline">
+                    {binanceConnected ? t('1:1 Canlı', '1:1 Live') : t('Bağlanıyor', 'Syncing')}
                   </span>
                 </>
               ) : (
                 <>
-                  <Cpu className="w-3.5 h-3.5 text-amber-600" />
-                  <span>{t('Simülasyon', 'Simulation')}</span>
+                  <Cpu className="w-3.5 h-3.5 text-[#F5D37A]" />
+                  <span className="hidden sm:inline">{t('Simülasyon', 'Sim')}</span>
                 </>
               )}
             </button>
           </div>
         </div>
 
-        {/* 4 Clean Top-Level Workspace Pillars */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 sm:divide-x divide-slate-100 dark:divide-[#232A36] bg-slate-50/50 dark:bg-[#0E1219]/60">
-          {WORKSPACE_GROUPS.map((grp) => {
-            const Icon = grp.icon;
-            const isSelected = activeGroupObj.id === grp.id;
-            const badgeText =
-              grp.id === 'desk' && state.positions.length > 0
-                ? `${state.positions.length} ${t('Poz', 'Pos')}`
-                : grp.id === 'derivatives' &&
-                  state.gridBots.filter((b) => b.status === 'active').length > 0
-                ? `${state.gridBots.filter((b) => b.status === 'active').length} Bot`
-                : null;
-            return (
-              <button
-                key={grp.id}
-                type="button"
-                onClick={() => {
-                  if (!grp.tabs.includes(activeTab)) {
-                    setActiveTab(grp.tabs[0]);
-                  }
-                }}
-                className={`px-4 py-3 text-left transition-all cursor-pointer flex items-start gap-3 ${
-                  isSelected
-                    ? 'bg-white dark:bg-[#161B26] shadow-xs ring-1 ring-inset ring-amber-400/50'
-                    : 'hover:bg-white/70 dark:hover:bg-[#161B26]/50'
-                }`}
-              >
-                <span
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                    isSelected
-                      ? 'bg-slate-900 dark:bg-[#FCD535] text-[#FCD535] dark:text-[#0B0E11]'
-                      : 'bg-slate-200/70 dark:bg-[#1E2532] text-slate-600 dark:text-slate-400'
+        {/* Row 2: Active Workspace Sub-Tools + Inline Lite Upgrade Trigger */}
+        <div className="px-3.5 sm:px-4 py-2 bg-[#080C14] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeGroupObj.tabs.map((tabId) => {
+              const mod = TRADE_MODULES.find((m) => m.id === tabId);
+              if (!mod) return null;
+              const Icon = mod.icon;
+              const active = activeTab === mod.id;
+              const isLocked = !isProModeActive && PRO_ONLY_TRADE_TABS.has(mod.id);
+              return (
+                <button
+                  key={mod.id}
+                  type="button"
+                  onClick={() => handleSelectTab(mod.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 border ${
+                    active
+                      ? 'gold-gradient text-[#07090D] border-[#FCD535] shadow-[0_4px_14px_-6px_rgba(252,213,53,0.45)]'
+                      : isLocked
+                      ? 'bg-[#0C111B] border-[#F5D37A]/20 text-[#9AA6B8] hover:border-[#F5D37A]/50 hover:text-[#F5D37A]'
+                      : 'bg-[#111724] border-white/[0.07] text-[#C8D0DC] hover:bg-[#182032] hover:text-white'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span
-                      className={`font-display font-bold text-xs sm:text-[13px] truncate ${
-                        isSelected
-                          ? 'text-slate-950 dark:text-[#FCD535]'
-                          : 'text-slate-700 dark:text-slate-200'
-                      }`}
-                    >
-                      {t(grp.titleTr, grp.titleEn)}
-                    </span>
-                    {badgeText && (
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-[#0ECB81] font-mono text-[10px] font-bold shrink-0">
-                        {badgeText}
-                      </span>
-                    )}
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                    {t(grp.subtitleTr, grp.subtitleEn)}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                  {isLocked ? (
+                    <Lock className="w-3.5 h-3.5 shrink-0 text-[#F5D37A]" />
+                  ) : (
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{t(mod.labelTr, mod.labelEn)}</span>
+                  <span
+                    className={`hidden md:inline font-mono text-[10px] ${
+                      active ? 'text-[#07090D]/75 font-bold' : 'text-[#7D8899]'
+                    }`}
+                  >
+                    · {t(mod.tagTr, mod.tagEn)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
 
-        {/* Focused Sub-Tool Bar for Active Workspace (Max 3-4 clear tools) */}
-        <div className="px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-[#232A36] bg-white dark:bg-[#12161E] flex items-center gap-2 overflow-x-auto no-scrollbar">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 shrink-0 mr-1">
-            {t(activeGroupObj.titleTr, activeGroupObj.titleEn)}:
-          </span>
-          {activeGroupObj.tabs.map((tabId) => {
-            const mod = TRADE_MODULES.find((m) => m.id === tabId);
-            if (!mod) return null;
-            const Icon = mod.icon;
-            const active = activeTab === mod.id;
-            return (
-              <button
-                key={mod.id}
-                type="button"
-                onClick={() => setActiveTab(mod.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-slate-900 text-[#FCD535] dark:bg-[#FCD535] dark:text-[#0B0E11] shadow-xs'
-                    : 'bg-slate-100/80 dark:bg-[#1A202B] text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#232B3A]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{t(mod.labelTr, mod.labelEn)}</span>
-              </button>
-            );
-          })}
+          {!isProModeActive && (
+            <button
+              type="button"
+              onClick={() => {
+                if (engine.hasPaidMembership) {
+                  engine.setAppMode('pro');
+                } else {
+                  triggerPaywallModal('pro_mode');
+                }
+              }}
+              className="h-8 px-3 rounded-lg bg-[#F5D37A]/15 hover:bg-[#F5D37A]/25 border border-[#F5D37A]/40 text-[#F5D37A] font-extrabold text-[11px] flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap transition-colors"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>
+                {engine.hasPaidMembership
+                  ? t('125x PRO Moda Geç', 'Switch to PRO')
+                  : t('125x Vadeli PRO Aç', 'Unlock 125x PRO')}
+              </span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -528,10 +589,13 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
           engine={engine}
           selectedSymbol={selectedSymbol}
           onSelectSymbol={(sym) => selectCoin(sym, false)}
-          onOpenTab={(tab) => setActiveTab(tab)}
+          onOpenTab={(tab) => handleSelectTab(tab)}
           onNavigate={onNavigate}
         />
       )}
+
+      {/* TAB 1P: PROP FIRM FUNDED EXAMS & ZNCQUANT 2/20 HEDGE FUND MANAGER */}
+      {activeTab === 'propfund' && <PropFundChallengeView engine={engine} />}
 
       {/* TAB 1A: LIVE BLACK-SCHOLES OPTIONS & WARRANTS DESK */}
       {activeTab === 'options' && (
@@ -1040,10 +1104,10 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
         <div className="space-y-5">
           <div className="media-hero-dark relative rounded-2xl overflow-hidden border border-[#2B3139] min-h-[156px] flex items-end shadow-lg">
             <img
-              src={APP_IMAGES.signalsBanner}
+              src={APP_IMAGES.researchDesk}
               alt="Kurumsal Araştırma ve Hedef Fiyat Raporları"
               referrerPolicy="no-referrer"
-              className="absolute inset-0 w-full h-full object-cover opacity-50"
+              className="absolute inset-0 w-full h-full object-cover opacity-55"
             />
             <div className="hero-scrim absolute inset-0 bg-gradient-to-r from-[#0B0E11]/95 via-[#0B0E11]/84 to-[#0B0E11]/45" />
             <div className="relative z-10 w-full p-5 sm:p-6 flex flex-wrap items-end justify-between gap-4">
@@ -1267,6 +1331,15 @@ export const TradeHubView: React.FC<TradeHubViewProps> = ({
           onJumpToSymbol={(sym) => selectCoin(sym, true)}
         />
       )}
+
+      {/* Quick Institutional Risk & Liquidation Calculator Modal */}
+      <ProRiskCalculatorModal
+        open={quickRiskCalcOpen}
+        engine={engine}
+        initialSymbol={selectedSymbol}
+        onClose={() => setQuickRiskCalcOpen(false)}
+        onJumpToSymbol={(sym) => selectCoin(sym, true)}
+      />
     </div>
   );
 };

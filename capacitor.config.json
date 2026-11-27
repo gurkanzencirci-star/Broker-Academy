@@ -1,0 +1,12 @@
+{
+  "appId": "com.brokeracademy.app",
+  "appName": "BrokerAcademy",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#0A0D12",
+    "allowMixedContent": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

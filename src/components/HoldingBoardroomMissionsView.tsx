@@ -60,12 +60,12 @@ const DIFFICULTY_STYLES: Record<string, { labelEn: string; cls: string }> = {
 };
 
 const MEETING_IMAGES = [
-  APP_IMAGES.holdingBoardroom,
+  APP_IMAGES.hrTeamOffice,
   APP_IMAGES.holdingTower,
   APP_IMAGES.macroCentralBank,
   APP_IMAGES.industryComplex,
   APP_IMAGES.ipoGong,
-  APP_IMAGES.quantDesk,
+  APP_IMAGES.researchDesk,
 ];
 
 export const HoldingBoardroomMissionsView: React.FC<HoldingBoardroomMissionsViewProps> = ({
@@ -181,39 +181,32 @@ export const HoldingBoardroomMissionsView: React.FC<HoldingBoardroomMissionsView
         </div>
       </div>
 
-      {/* Tactile Card-Banner Switcher: Missions Board vs Executive Meetings */}
+      {/* Clean Obsidian Architectural Switcher: Missions Board vs Executive Meetings */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <button
           type="button"
           onClick={() => setSection('missions')}
-          className={`media-hero-dark group relative overflow-hidden rounded-2xl p-4 text-left border-2 transition-all cursor-pointer min-h-[88px] flex items-center justify-between gap-3 ${
+          className={`group relative overflow-hidden rounded-2xl p-4 text-left border transition-all cursor-pointer min-h-[82px] flex items-center justify-between gap-3 ${
             section === 'missions'
-              ? 'border-[#FCD535] shadow-[0_10px_24px_-10px_rgba(240,185,11,0.5)]'
-              : 'border-[#2B3139] hover:border-[#FCD535]/60'
+              ? 'bg-[#161C29] border-[#F5D37A]/70 shadow-[0_8px_24px_-12px_rgba(245,211,122,0.35)]'
+              : 'bg-[#12161E] border-[#232A36] hover:border-[#343E52]'
           }`}
         >
-          <img
-            src={APP_IMAGES.quantDesk}
-            alt={t('120+ Kurumsal Görev Panosu', '120+ Corporate Missions Board')}
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover opacity-50 group-hover:scale-105 transition-transform duration-500"
-          />
-          <div className="hero-scrim absolute inset-0 bg-gradient-to-r from-[#0B0E11]/95 via-[#0B0E11]/82 to-[#0B0E11]/55" />
-          <div className="relative z-10 flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <span
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                 section === 'missions'
                   ? 'gold-gradient text-[#0B0E11]'
-                  : 'bg-white/15 text-[#FCD535]'
+                  : 'bg-[#1B2230] border border-[#2B3447] text-[#F5D37A]'
               }`}
             >
               <Briefcase className="w-5 h-5" />
             </span>
             <div className="min-w-0">
-              <div className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+              <div className={`font-display font-extrabold text-sm sm:text-base truncate ${section === 'missions' ? 'text-[#F5D37A]' : 'text-white'}`}>
                 {t('120+ Kurumsal Görev Panosu', '120+ Corporate Missions Board')}
               </div>
-              <div className="text-[11px] text-slate-300 truncate">
+              <div className="text-[11px] text-slate-400 truncate">
                 {t(
                   '6 departmanda ekip arkadaşı ekle/çıkar, nakit ve kredi notu topla',
                   'Assign & swap teammates across 6 divisions for cash & credit score'
@@ -221,7 +214,7 @@ export const HoldingBoardroomMissionsView: React.FC<HoldingBoardroomMissionsView
               </div>
             </div>
           </div>
-          <span className="relative z-10 px-2.5 py-1 rounded-lg bg-[#0ECB81] text-[#0B0E11] font-mono font-extrabold text-[11px] shrink-0 tabular-nums">
+          <span className="px-2.5 py-1 rounded-lg bg-[#0ECB81]/15 border border-[#0ECB81]/35 text-[#0ECB81] font-mono font-extrabold text-[11px] shrink-0 tabular-nums">
             {readyMissionsCount > 0
               ? `${readyMissionsCount} ${t('HAZIR', 'READY')}`
               : `${missions.length} ${t('GÖREV', 'OPEN')}`}
@@ -231,31 +224,24 @@ export const HoldingBoardroomMissionsView: React.FC<HoldingBoardroomMissionsView
         <button
           type="button"
           onClick={() => setSection('meetings')}
-          className={`media-hero-dark group relative overflow-hidden rounded-2xl p-4 text-left border-2 transition-all cursor-pointer min-h-[88px] flex items-center justify-between gap-3 ${
+          className={`group relative overflow-hidden rounded-2xl p-4 text-left border transition-all cursor-pointer min-h-[82px] flex items-center justify-between gap-3 ${
             section === 'meetings'
-              ? 'border-[#FCD535] shadow-[0_10px_24px_-10px_rgba(240,185,11,0.5)]'
-              : 'border-[#2B3139] hover:border-[#FCD535]/60'
+              ? 'bg-[#161C29] border-[#F5D37A]/70 shadow-[0_8px_24px_-12px_rgba(245,211,122,0.35)]'
+              : 'bg-[#12161E] border-[#232A36] hover:border-[#343E52]'
           }`}
         >
-          <img
-            src={APP_IMAGES.holdingBoardroom}
-            alt={t('Yönetim Kurulu Toplantı Organizatörü', 'Executive Meeting Organizer')}
-            referrerPolicy="no-referrer"
-            className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:scale-105 transition-transform duration-500"
-          />
-          <div className="hero-scrim absolute inset-0 bg-gradient-to-r from-[#0B0E11]/95 via-[#0B0E11]/82 to-[#0B0E11]/55" />
-          <div className="relative z-10 flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <span
-              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${
                 section === 'meetings'
                   ? 'gold-gradient text-[#0B0E11]'
-                  : 'bg-white/15 text-[#FCD535]'
+                  : 'bg-[#1B2230] border border-[#2B3447] text-[#F5D37A]'
               }`}
             >
               <CalendarClock className="w-5 h-5" />
             </span>
             <div className="min-w-0">
-              <div className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+              <div className={`font-display font-extrabold text-sm sm:text-base truncate ${section === 'meetings' ? 'text-[#F5D37A]' : 'text-white'}`}>
                 {t('Toplantı Organizatörü & Zirveler', 'Executive Meeting Organizer')}
               </div>
               <div className="text-[11px] text-slate-300 truncate">

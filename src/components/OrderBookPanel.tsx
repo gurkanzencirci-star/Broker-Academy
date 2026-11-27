@@ -191,17 +191,17 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
   }, [depthBids, depthAsks, maxCumQty]);
 
   return (
-    <div className="bg-[#181A20] border border-[#2B3139] rounded-xl flex flex-col overflow-hidden h-full">
+    <div className="bg-[#0C111B] border border-white/[0.08] rounded-2xl flex flex-col overflow-hidden h-full shadow-[0_12px_32px_rgba(0,0,0,0.35)]">
       {/* Header Tabs */}
-      <div className="px-3 pt-2.5 pb-2 border-b border-[#2B3139] flex items-center justify-between gap-2">
+      <div className="px-3 pt-2.5 pb-2 bg-[#080C14] border-b border-white/[0.07] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 text-[11px] font-semibold">
           <button
             type="button"
             onClick={() => setTab('book')}
             className={`pb-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'book'
-                ? 'border-[#FCD535] text-[#EAECEF]'
-                : 'border-transparent text-[#848E9C] hover:text-[#EAECEF]'
+                ? 'border-[#FCD535] text-white'
+                : 'border-transparent text-[#8D98A9] hover:text-white'
             }`}
           >
             {t('Emir Defteri', 'Order Book')}
@@ -211,8 +211,8 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
             onClick={() => setTab('depth')}
             className={`pb-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'depth'
-                ? 'border-[#FCD535] text-[#EAECEF]'
-                : 'border-transparent text-[#848E9C] hover:text-[#EAECEF]'
+                ? 'border-[#FCD535] text-white'
+                : 'border-transparent text-[#8D98A9] hover:text-white'
             }`}
           >
             {t('Derinlik', 'Depth')}
@@ -222,14 +222,14 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
             onClick={() => setTab('trades')}
             className={`pb-1 border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'trades'
-                ? 'border-[#FCD535] text-[#EAECEF]'
-                : 'border-transparent text-[#848E9C] hover:text-[#EAECEF]'
+                ? 'border-[#FCD535] text-white'
+                : 'border-transparent text-[#8D98A9] hover:text-white'
             }`}
           >
             {t('İşlemler', 'Trades')}
           </button>
         </div>
-        <span className="text-[10px] font-mono text-[#848E9C] tabular-nums shrink-0">
+        <span className="text-[10px] font-mono text-[#7D8899] tabular-nums shrink-0">
           {t('Makas', 'Spread')} %{spreadPct.toFixed(3)}
         </span>
       </div>
@@ -268,15 +268,15 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
           </div>
 
           {/* Spread / Last Mark Price */}
-          <div className="my-1.5 py-1.5 px-2 rounded-lg bg-[#1E2329] border border-[#2B3139] flex items-center justify-between">
+          <div className="my-1.5 py-1.5 px-2.5 rounded-xl bg-[#080C14] border border-white/[0.08] flex items-center justify-between">
             <span
-              className={`text-sm font-bold ${
+              className={`text-sm font-extrabold ${
                 instrument.change24h >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'
               }`}
             >
               {formatPrice(instrument.priceTry, currency, usdTryRate)}
             </span>
-            <span className="text-[10px] text-[#848E9C]">
+            <span className="text-[10px] text-[#7D8899]">
               {t('Tıkla → Limit', 'Click → Limit')}
             </span>
           </div>
@@ -304,7 +304,7 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
           </div>
 
           {/* Institutional Bid / Ask Liquidity Pressure Bar */}
-          <div className="mt-2 pt-2 border-t border-[#2B3139] space-y-1">
+          <div className="mt-2 pt-2 border-t border-white/[0.07] space-y-1">
             <div className="flex items-center justify-between text-[10px] font-bold">
               <span className="text-[#0ECB81]">
                 {t('Alıcı', 'Bid')} %{bidPressurePct}
@@ -313,7 +313,7 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
                 {t('Satıcı', 'Ask')} %{100 - bidPressurePct}
               </span>
             </div>
-            <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-[#2B3139]">
+            <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-white/[0.06]">
               <div
                 className="h-full bg-[#0ECB81] transition-all duration-300"
                 style={{ width: `${bidPressurePct}%` }}
@@ -343,7 +343,7 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
           </div>
 
           {/* Interactive Cumulative Depth SVG */}
-          <div className="relative rounded-lg bg-[#0B0E11] border border-[#2B3139] p-1.5">
+          <div className="relative rounded-xl bg-[#080C14] border border-white/[0.07] p-1.5">
             <svg
               viewBox={`0 0 ${depthSvg.W} ${depthSvg.H}`}
               className="w-full h-[195px] select-none"
@@ -440,7 +440,7 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
           </div>
 
           {/* Hover Inspection / Order-Flow Imbalance Summary */}
-          <div className="mt-2 p-2 rounded-lg bg-[#1E2329] border border-[#2B3139] space-y-1 text-[10px]">
+          <div className="mt-2 p-2 rounded-xl bg-[#080C14] border border-white/[0.07] space-y-1 text-[10px]">
             {hoverDepth ? (
               <>
                 <div className="flex items-center justify-between">

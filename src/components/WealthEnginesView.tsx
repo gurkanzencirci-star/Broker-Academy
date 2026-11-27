@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAppSettings } from '../contexts/AppSettingsContext';
+import { APP_IMAGES } from '../data/signalsAndBaskets';
 import {
   BILLIONAIRE_RIVALS,
   CASHFLOW_VENTURES,
@@ -150,18 +151,29 @@ export const WealthEnginesView: React.FC<WealthEnginesViewProps> = ({ engine }) 
 
   return (
     <div className="space-y-5 animate-page-enter">
-      {/* Executive Hero Banner */}
-      <section className="rounded-2xl bg-gradient-to-br from-[#141A24] via-[#12161E] to-[#0D1118] border border-[#FCD535]/30 p-5 sm:p-6">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      {/* Executive Illustrated Hero Banner */}
+      <section className="relative rounded-2xl overflow-hidden border border-[#FCD535]/35 p-5 sm:p-6 shadow-[0_14px_36px_-12px_rgba(0,0,0,0.75)]">
+        <img
+          src={APP_IMAGES.wealthBaskets}
+          alt="Wealth Engines Vault"
+          referrerPolicy="no-referrer"
+          className="absolute inset-0 w-full h-full object-cover opacity-40"
+        />
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 bg-gradient-to-r from-[#070A12]/96 via-[#0C1220]/86 to-[#090D16]/75"
+        />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0ECB81]/15 border border-[#0ECB81]/35 text-[#0ECB81] text-[11px] font-extrabold uppercase tracking-wider">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0ECB81]/18 backdrop-blur-md border border-[#0ECB81]/40 text-[#0ECB81] text-[11px] font-extrabold uppercase tracking-wider">
               <Rocket className="w-3.5 h-3.5" />
               {t('ANLIK NAKİT AKIŞI · FLAŞ ARBİTRAJ · MİLYARDER LİGİ', 'LIVE CASHFLOW · FLASH ARBITRAGE · BILLIONAIRE LEAGUE')}
             </div>
-            <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white tracking-tight">
+            <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-white tracking-tight drop-shadow-sm">
               {t('Para Kazanma Motorları & Servet Merkezi', 'Wealth Engines & Cashflow Hub')}
             </h1>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+            <p className="text-xs sm:text-sm text-slate-200/90 max-w-2xl">
               {t(
                 '10 yüksek marjlı girişimden saniye saniye pasif nakit topla, oto-yönetici atayarak tam otomasyona geç, 40 saniyelik flaş arbitraj fırsatlarını yakala ve küresel milyarder listesinde #1’e tırman!',
                 'Harvest real-time passive cash from 10 high-margin ventures, hire Auto-Managers for full automation, snipe 40-second flash arbitrage spreads, and climb to #1 on the Billionaire Leaderboard!'
@@ -170,27 +182,30 @@ export const WealthEnginesView: React.FC<WealthEnginesViewProps> = ({ engine }) 
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 shrink-0 font-mono tabular-nums">
-            <div className="rounded-xl bg-[#0A0D12] border border-[#232A36] px-3.5 py-2.5">
-              <div className="font-sans text-[10px] text-slate-400">
+            <div className="rounded-xl bg-[#070B13]/85 backdrop-blur-md border border-[#0ECB81]/35 px-3.5 py-2.5">
+              <div className="font-sans text-[10px] text-slate-300 flex items-center gap-1">
+                <TrendingUp className="w-3 h-3 text-[#0ECB81]" />
                 {t('Dakikalık Gelir', 'Income / Min')}
               </div>
-              <div className="text-base font-black text-[#0ECB81]">
+              <div className="text-base font-black text-[#0ECB81] mt-0.5">
                 +{formatMoney(ventureStats.totalPerMin, state.currency, state.usdTryRate, true)}
               </div>
             </div>
-            <div className="rounded-xl bg-[#0A0D12] border border-[#FCD535]/40 px-3.5 py-2.5">
-              <div className="font-sans text-[10px] text-[#FCD535]">
+            <div className="rounded-xl bg-[#070B13]/85 backdrop-blur-md border border-[#FCD535]/50 px-3.5 py-2.5">
+              <div className="font-sans text-[10px] text-[#FCD535] flex items-center gap-1">
+                <Coins className="w-3 h-3 text-[#FCD535]" />
                 {t('Toplanabilir Kasa', 'Ready to Claim')}
               </div>
-              <div className="text-base font-black text-[#FCD535]">
+              <div className="text-base font-black text-[#FCD535] mt-0.5">
                 +{formatMoney(ventureStats.totalPending, state.currency, state.usdTryRate, true)}
               </div>
             </div>
-            <div className="col-span-2 sm:col-span-1 rounded-xl bg-[#0A0D12] border border-[#232A36] px-3.5 py-2.5">
-              <div className="font-sans text-[10px] text-slate-400">
+            <div className="col-span-2 sm:col-span-1 rounded-xl bg-[#070B13]/85 backdrop-blur-md border border-white/15 px-3.5 py-2.5">
+              <div className="font-sans text-[10px] text-slate-300 flex items-center gap-1">
+                <Trophy className="w-3 h-3 text-[#F5D37A]" />
                 {t('Milyarder Sırası', 'Global Rank')}
               </div>
-              <div className="text-base font-black text-white">
+              <div className="text-base font-black text-white mt-0.5">
                 #{leaderboard.playerRank} / {leaderboard.entries.length}
               </div>
             </div>

@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import {
   Award,
+  Ban,
   Check,
   Crown,
   Flame,
   Gem,
   Gift,
   Landmark,
+  Lock,
   ShieldCheck,
   Sparkles,
   TrendingUp,
@@ -16,6 +18,7 @@ import { APP_IMAGES } from '../data/signalsAndBaskets';
 import { GameEngine } from '../hooks/useGameEngine';
 import { SubscriptionTier } from '../types';
 import { formatMoney } from '../utils/formatters';
+import { triggerPaywallModal } from './MonetizationAndAds';
 
 interface PremiumStoreViewProps {
   engine: GameEngine;
@@ -121,7 +124,7 @@ const IAP_PACKS: StorePack[] = [
   },
   {
     id: 'pack_cert_diploma',
-    title: 'Broker Academy Elit Sertifika & Unvan',
+    title: 'BrokerAcademy Elit Sertifika & Unvan',
     subtitle: 'Üye profilinde, canlı sohbette ve forumda "Sertifikalı Pro Broker" prestij rozetini aç.',
     priceLabel: '₺79,99',
     tag: 'Prestij',
@@ -133,16 +136,18 @@ const IAP_PACKS: StorePack[] = [
 ];
 
 const COMPARISON_ROWS: { feature: string; free: string; pro: string; vip: string }[] = [
+  { feature: 'Uygulama Modu', free: 'Sadece Lite Mod (Spot)', pro: 'PRO + Lite Mod', vip: 'PRO + Lite Mod' },
+  { feature: 'Uygulama İçi Reklamlar', free: 'Reklamlı (₺59,99 ile kaldır)', pro: '%100 Reklamsız', vip: '%100 Reklamsız' },
+  { feature: '125x Vadeli, Opsiyon, Bot & Quant', free: 'Kilitli (PRO)', pro: 'Tam Erişim', vip: 'Tam Erişim + Öncelik' },
   { feature: 'Canlı Piyasa & 235+ Parite', free: 'Dahil', pro: 'Dahil', vip: 'Dahil' },
   { feature: 'XP Kazanım Çarpanı', free: '1x Standart', pro: '2x Hızlı', vip: '3x Kurumsal' },
   { feature: 'Holding Pasif Gelir Bonusu', free: 'Standart', pro: '+%25 Kalıcı', vip: '+%50 Kalıcı' },
-  { feature: '200+ Grafik Antrenmanı & 120 Ders', free: 'Tam Erişim', pro: 'Tam + 2x Ödül', vip: 'Tam + 3x Ödül' },
   { feature: 'Şans Çarkı Bekleme Süresi', free: '10 Dakika', pro: '4 Dakika', vip: '2 Dakika' },
   { feature: 'VIP Sinyal & Kurumsal Rozet', free: '—', pro: 'PRO Altın Rozet', vip: 'VIP Taç & Öncelik' },
 ];
 
 export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) => {
-  const { state, setSubscriptionTier, purchaseStorePack } = engine;
+  const { state, setSubscriptionTier, purchaseStorePack, isAdFree, hasPaidMembership } = engine;
   const [billing, setBilling] = useState<'monthly' | 'annual'>('annual');
 
   const plans: {
@@ -156,29 +161,29 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
   }[] = [
     {
       tier: 'free',
-      name: 'Standart',
-      audience: 'Yeni başlayan yatırımcılar için',
+      name: 'Standart (Lite Mod)',
+      audience: 'Yeni başlayan yatırımcılar için ücretsiz',
       monthlyPrice: 0,
       features: [
-        '235+ Kripto, BIST 100, ABD Hisse & Forex paritesi',
-        'Canlı veri akışı, Emir Defteri ve 125x Hesaplayıcı',
-        '120 Broker Akademi dersi & 200+ Grafik antrenmanı',
-        'Canlı Piyasa Sohbeti ve Gerçek Fiyat Forumu',
-        'Standart 1x XP ve temel holding gelir oranları',
+        'Sade Lite Mod arayüzü ile 1x Spot alım-satım',
+        '235+ Kripto, BIST 100, ABD Hisse & Forex paritesi + Canlı Yorumlar',
+        '120 BrokerAcademy dersi & 200+ Grafik antrenmanı',
+        'Uygulama içi sponsor reklamları gösterilir',
+        '125x Vadeli, Opsiyon, Grid Bot ve Quant araçları kilitlidir',
       ],
     },
     {
       tier: 'pro',
-      name: 'PRO Trader',
-      audience: 'Aktif işlem & hızlı seviye için en ideal',
+      name: 'PRO Trader (Pro Mod)',
+      audience: 'Aktif işlem, 125x vadeli ve reklamsız deneyim',
       monthlyPrice: 149,
       highlight: true,
       badge: 'EN ÇOK TERCİH EDİLEN',
       features: [
-        'Tüm Standart özellikler + Sıfır Reklam deneyimi',
-        '2x XP hızlandırıcı (Tüm ders, grafik ve düellolarda)',
-        '+%25 Holding, Şirket & Mining pasif gelir artışı',
-        'Şans Çarkı bekleme süresi 10 dk → 4 dk düşer',
+        'PRO Mod tam erişim: 125x USDⓈ-M / COIN-M Vadeli & Scalp',
+        'Opsiyonlar, Quant Analiz, Grid Bot, Çoklu Grafik & Backtest',
+        '%100 Reklamsız kullanım (tüm banner ve geçiş reklamları kalkar)',
+        '2x XP hızlandırıcı + +%25 Holding pasif gelir artışı',
         'Canlı sohbette & profilde Altın PRO Trader rozeti',
       ],
     },
@@ -189,11 +194,11 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
       monthlyPrice: 349,
       badge: 'MAKSİMUM AVANTAJ',
       features: [
+        'Tüm PRO Mod araçları + %100 Reklamsız öncelikli deneyim',
         '3x XP çarpanı + +%50 Holding pasif gelir bonusu',
         'Şans Çarkı bekleme süresi sadece 2 dakika',
         'Özel VIP Kurumsal Taç ve liderlik tablosu vurgusu',
-        'Tüm algoritmik VIP sinyaller ve kurumsal risk araçları',
-        'Erken erişim turnuvaları ve yüksek ödüllü lig avantajı',
+        'Tüm algoritmik VIP sinyaller ve yüksek ödüllü lig avantajı',
       ],
     },
   ];
@@ -207,7 +212,7 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
       <div className="media-hero-dark relative rounded-2xl overflow-hidden border border-[#FCD535]/35 min-h-[200px] flex items-end">
         <img
           src={APP_IMAGES.vipCard}
-          alt="Broker Academy VIP Üyelik Kartı"
+          alt="BrokerAcademy VIP Üyelik Kartı"
           referrerPolicy="no-referrer"
           className="absolute inset-0 w-full h-full object-cover"
         />
@@ -216,32 +221,85 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
           <div className="max-w-2xl">
             <div className="text-xs font-bold tracking-wider text-[#FCD535] flex items-center gap-1.5">
               <Crown className="w-4 h-4" />
-              BROKER ACADEMY PRO & VIP AYRICALIK MAĞAZASI
+              BROKERACADEMY PRO MOD · VIP & REKLAMSIZ MAĞAZA
             </div>
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-white mt-1 text-balance">
-              Holdingini 3 Kat Hızlı Büyüt, Kurumsal Ayrıcalıkları Aç
+              PRO Modun Kilidini Aç veya Reklamları Kalıcı Kaldır
             </h2>
             <p className="text-xs sm:text-sm text-[#B7BDC6] mt-1.5 leading-relaxed">
-              Simülasyon modunda hiçbir gerçek ücret ödemeden tüm PRO/VIP planlarını ve mağaza
-              paketlerini tek tıkla aktive edebilir, anında kasa ve çarpan avantajlarını test
-              edebilirsin.
+              PRO ve VIP üyelikle 125x Vadeli, Opsiyon, Grid Bot, Quant Analiz ve %100 reklamsız
+              deneyime geç; ya da tek seferlik Reklamsız Paket ile tüm uygulama içi reklamları
+              ömür boyu kaldır.
             </p>
           </div>
 
           <div className="bg-[#181A20]/95 border border-[#2B3139] rounded-xl px-4 py-3 shrink-0 space-y-1">
-            <div className="text-[10px] text-[#848E9C] uppercase font-bold">Mevcut Üyeliğin</div>
+            <div className="text-[10px] text-[#848E9C] uppercase font-bold">Mevcut Hesabın</div>
             <div className="font-display font-extrabold text-lg text-[#FCD535] flex items-center gap-1.5">
               <Crown className="w-4 h-4" />
               {state.subscriptionTier === 'vip'
                 ? 'VIP Holding Patronu'
                 : state.subscriptionTier === 'pro'
                 ? 'PRO Trader'
-                : 'Standart Ücretsiz'}
+                : 'Standart (Lite Mod)'}
             </div>
-            <div className="text-[11px] font-mono text-[#0ECB81]">
-              {state.ownedStoreItems.length} aktif paket
+            <div className="flex items-center gap-2 text-[11px] font-mono">
+              <span className={isAdFree ? 'text-[#0ECB81]' : 'text-amber-400'}>
+                {isAdFree ? 'Reklamsız ✓' : 'Reklamlı'}
+              </span>
+              <span className="text-[#475569]">·</span>
+              <span className={hasPaidMembership ? 'text-[#FCD535]' : 'text-[#848E9C]'}>
+                {hasPaidMembership ? `Mod: ${state.appMode.toUpperCase()}` : 'Lite Mod'}
+              </span>
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Dedicated Paid Ad-Removal Card */}
+      <div className="rounded-2xl bg-[#12161E] border border-[#0ECB81]/45 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-lg">
+        <div className="flex items-start gap-4">
+          <div className="w-14 h-14 rounded-2xl bg-[#0ECB81]/15 border border-[#0ECB81]/40 text-[#0ECB81] flex items-center justify-center shrink-0">
+            <Ban className="w-7 h-7" />
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2 py-0.5 rounded bg-[#0ECB81]/15 text-[#0ECB81] text-[10px] font-extrabold uppercase">
+                ÖMÜR BOYU · TEK SEFERLİK ÖDEME
+              </span>
+              {isAdFree && (
+                <span className="px-2 py-0.5 rounded bg-[#0ECB81] text-[#0B0E11] text-[10px] font-extrabold">
+                  AKTİF ✓
+                </span>
+              )}
+            </div>
+            <h3 className="font-display font-extrabold text-lg sm:text-xl text-white">
+              Reklamları Kalıcı Olarak Kaldır (Reklamsız Paket)
+            </h3>
+            <p className="text-xs text-[#9AA4B2] max-w-2xl">
+              Üst banner ve sayfa geçiş reklamlarının tamamını tek ödeme ile ömür boyu devre dışı
+              bırak. (PRO ve VIP üyeliklerde reklamlar zaten otomatik olarak kaldırılır.)
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="text-right font-mono">
+            <div className="text-[10px] text-[#848E9C] uppercase">Tek Seferlik</div>
+            <div className="text-xl font-extrabold text-[#0ECB81]">₺59,99</div>
+          </div>
+          <button
+            type="button"
+            disabled={isAdFree}
+            onClick={() => triggerPaywallModal('remove_ads')}
+            className={`px-5 py-3 rounded-xl font-extrabold text-xs cursor-pointer transition-all ${
+              isAdFree
+                ? 'bg-[#0ECB81]/15 border border-[#0ECB81] text-[#0ECB81] cursor-default'
+                : 'bg-[#0ECB81] hover:bg-[#0ECB81]/90 text-[#0B0E11] shadow-lg'
+            }`}
+          >
+            {isAdFree ? 'Reklamsız Aktif ✓' : 'Ödeme Yap & Kaldır'}
+          </button>
         </div>
       </div>
 
@@ -372,8 +430,8 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
                       {plan.monthlyPrice === 0
                         ? 'Sonsuza kadar ücretsiz'
                         : billing === 'annual'
-                        ? '/ ay (Yıllık fatura · Demo ücretsiz)'
-                        : '/ ay · Demo ücretsiz'}
+                        ? '/ ay (Yıllık faturalandırma)'
+                        : '/ ay'}
                     </span>
                   </div>
 
@@ -389,9 +447,17 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
 
                 <button
                   type="button"
-                  onClick={() => setSubscriptionTier(plan.tier)}
+                  onClick={() => {
+                    if (plan.tier === 'free') {
+                      setSubscriptionTier('free');
+                    } else if (plan.tier === 'pro') {
+                      triggerPaywallModal('pro_mode');
+                    } else {
+                      triggerPaywallModal('vip');
+                    }
+                  }}
                   disabled={isCurrent}
-                  className={`w-full py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer disabled:cursor-default ${
+                  className={`w-full py-3 rounded-xl font-extrabold text-xs transition-all cursor-pointer disabled:cursor-default flex items-center justify-center gap-1.5 ${
                     isCurrent
                       ? 'bg-[#0ECB81]/15 border border-[#0ECB81]/50 text-[#0ECB81]'
                       : plan.highlight
@@ -399,7 +465,14 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
                       : 'bg-[#0B0E11] border border-[#2B3139] hover:border-[#FCD535] text-white'
                   }`}
                 >
-                  {isCurrent ? 'Aktif Planın ✓' : `${plan.name} Planına Geç`}
+                  {!isCurrent && plan.tier !== 'free' && <Lock className="w-3.5 h-3.5" />}
+                  <span>
+                    {isCurrent
+                      ? 'Aktif Planın ✓'
+                      : plan.tier === 'free'
+                      ? 'Standart (Lite) Plana Dön'
+                      : `${plan.name} Satın Al`}
+                  </span>
                 </button>
               </div>
             );
@@ -501,7 +574,7 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
             <ShieldCheck className="w-4 h-4 text-[#0ECB81]" />
             Plan Karşılaştırma Tablosu
           </h3>
-          <span className="text-[11px] text-[#848E9C]">Tüm test aktivasyonları ücretsizdir</span>
+          <span className="text-[11px] text-[#848E9C]">PRO & VIP üyeliklerde reklamlar otomatik kalkar</span>
         </div>
 
         <div className="overflow-x-auto">
@@ -509,7 +582,7 @@ export const PremiumStoreView: React.FC<PremiumStoreViewProps> = ({ engine }) =>
             <thead>
               <tr className="border-b border-[#2B3139] text-[11px] text-[#848E9C]">
                 <th className="text-left py-2.5 px-3">Özellik</th>
-                <th className="text-center py-2.5 px-3">Standart</th>
+                <th className="text-center py-2.5 px-3">Standart (Lite)</th>
                 <th className="text-center py-2.5 px-3 text-[#FCD535]">PRO Trader</th>
                 <th className="text-center py-2.5 px-3 text-[#0ECB81]">VIP Patron</th>
               </tr>

@@ -11,6 +11,7 @@ import {
   Info,
   Keyboard,
   Layers,
+  Lock,
   MessageSquare,
   Plus,
   RefreshCw,
@@ -50,8 +51,11 @@ import {
   isTryNativeInstrument,
 } from '../utils/formatters';
 import { AssetIcon } from './AssetIcon';
+import { triggerPaywallModal } from './MonetizationAndAds';
 import { OrderBookPanel } from './OrderBookPanel';
 import { PairCommentsSection } from './PairCommentsSection';
+import { PriceAlertsCenter } from './PriceAlertsCenter';
+import { TraderPsychologyCard } from './TraderPsychologyCard';
 import { TradingChart } from './TradingChart';
 import { TradingViewWidget } from './TradingViewWidget';
 
@@ -153,9 +157,17 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
   } = engine;
 
   const { t } = useAppSettings();
+  const isProModeActive = engine.hasPaidMembership && state.appMode === 'pro';
 
-  // Market Mode: USDⓈ-M Futures, COIN-M Futures, Scalp Mode, Spot
-  const [marketMode, setMarketMode] = useState<TerminalMarketMode>('usdm');
+  // Market Mode: Lite Mode stays on Spot (1x); Pro Mode unlocks USDⓈ-M, COIN-M & Scalp
+  const [marketMode, setMarketMode] = useState<TerminalMarketMode>(() =>
+    engine.hasPaidMembership && engine.state.appMode === 'pro' ? 'usdm' : 'spot'
+  );
+  useEffect(() => {
+    if (!isProModeActive && marketMode !== 'spot') {
+      setMarketMode('spot');
+    }
+  }, [isProModeActive, marketMode]);
   const [mobilePane, setMobilePane] = useState<MobilePane>('chart');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerCategory, setPickerCategory] = useState<
@@ -762,6 +774,14 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
   }, []);
 
   const handleQuickMarketMode = (nextMode: TerminalMarketMode) => {
+    if (nextMode !== 'spot' && !isProModeActive) {
+      if (engine.hasPaidMembership) {
+        engine.setAppMode('pro');
+      } else {
+        triggerPaywallModal('pro_mode');
+        return;
+      }
+    }
     setMarketMode(nextMode);
     if (nextMode === 'coinm') {
       setPickerCategory('coinm');
@@ -820,147 +840,116 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
   const latestWhale = liveWhaleTrades[0] ?? null;
 
   return (
-    <div className="space-y-2.5 pb-16 xl:pb-0">
-      {/* REAL-DATA TRAINING SIMULATOR BAR + LIVE BINANCE WHALE TICKER */}
-      <div className="bg-white border border-slate-200 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-extrabold">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-            <span>Gerçek Veri · Sanal Antrenman</span>
-          </div>
-
-          <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums">
-            <div>
-              <span className="font-sans text-[10px] text-slate-500 mr-1">Başarı:</span>
-              <strong className="text-slate-900">%{trainingWinRate}</strong>
-            </div>
-            <div>
-              <span className="font-sans text-[10px] text-slate-500 mr-1">Açık K/Z:</span>
-              <strong
-                className={
-                  leveragedMetrics.totalUnrealizedPnl >= 0 ? 'text-emerald-600' : 'text-rose-600'
-                }
-              >
-                {leveragedMetrics.totalUnrealizedPnl >= 0 ? '+' : ''}
-                {formatMoney(
-                  leveragedMetrics.totalUnrealizedPnl,
-                  state.currency,
-                  state.usdTryRate,
-                  true
-                )}
-              </strong>
-            </div>
-            <div className="hidden sm:block">
-              <span className="font-sans text-[10px] text-slate-500 mr-1">Toplam K/Z:</span>
-              <strong
-                className={
-                  earningsBreakdown.tradingRealizedPnlTry >= 0
-                    ? 'text-emerald-600'
-                    : 'text-rose-600'
-                }
-              >
-                {earningsBreakdown.tradingRealizedPnlTry >= 0 ? '+' : ''}
-                {formatMoney(
-                  earningsBreakdown.tradingRealizedPnlTry,
-                  state.currency,
-                  state.usdTryRate,
-                  true
-                )}
-              </strong>
-            </div>
-          </div>
-        </div>
-
-        {/* Live Real Binance Whale Block Ticker */}
-        {latestWhale ? (
-          <button
-            type="button"
-            onClick={() => onSelectSymbol(latestWhale.symbol)}
-            className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-[11px] font-mono tabular-nums transition-colors cursor-pointer max-w-full"
-            title="Gerçek Binance aggTrades blok emri — pariteye geç"
-          >
-            <span
-              className={`px-1.5 py-0.5 rounded text-[9px] font-sans font-extrabold ${
-                latestWhale.side === 'BUY'
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-rose-600 text-white'
-              }`}
-            >
-              {latestWhale.side === 'BUY' ? 'BALİNA ALIM' : 'BALİNA SATIŞ'}
-            </span>
-            <span className="font-sans font-extrabold text-slate-900">{latestWhale.symbol}</span>
-            <span className="font-bold text-amber-800">
-              ${Math.round(latestWhale.notionalUsd).toLocaleString('tr-TR')}
-            </span>
-            <span className="hidden md:inline text-[10px] text-slate-500">
-              #{latestWhale.aggTradeId}
-            </span>
-          </button>
-        ) : (
-          <span className="text-[11px] text-slate-500 font-semibold">
-            {binanceConnected ? 'Binance emir akışı izleniyor' : 'Piyasa akışı aktif'}
-          </span>
-        )}
-      </div>
-
-      {/* 1:1 BINANCE FUTURES TOP CONTRACT BAR (USDⓈ-M / COIN-M / SPOT + TICKER TELEMETRY) */}
-      <div className="bg-[#181A20] border border-[#2B3139] rounded-xl relative z-20">
-        {/* Row 1: Contract Type Switcher (USDⓈ-M Futures · COIN-M Futures · Scalp · Spot) */}
-        <div className="px-3 py-2 border-b border-[#2B3139] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 bg-[#0B0E11] p-0.5 rounded-lg border border-[#2B3139] flex-wrap">
+    <div className="space-y-3 pb-16 xl:pb-0">
+      {/* =====================================================================
+          UNIFIED INSTITUTIONAL EXCHANGE TICKER & MODE HEADER
+          ===================================================================== */}
+      <div className="rounded-2xl bg-[#0C111B] border border-white/[0.08] relative z-20">
+        {/* Top Mode & Live Whale/Performance Ribbon */}
+        <div className="px-3.5 py-2 border-b border-white/[0.06] bg-[#080C14] rounded-t-2xl flex flex-wrap items-center justify-between gap-2">
+          {/* Left: Clean Segmented Contract Mode Selector */}
+          <div className="flex items-center gap-1 bg-[#05080E] p-0.5 rounded-xl border border-white/[0.07] overflow-x-auto no-scrollbar">
             {(
               [
-                { id: 'usdm', label: t('USDⓈ-M Vadeli', 'USDⓈ-M Futures'), tag: 'USDT' },
-                { id: 'coinm', label: t('COIN-M Vadeli', 'COIN-M Futures'), tag: 'COIN' },
-                { id: 'scalp', label: t('Scalp İşlem', 'Scalp Desk'), tag: '1m/5m' },
                 { id: 'spot', label: 'Spot', tag: '1x' },
+                { id: 'usdm', label: t('USDⓈ-M Vadeli', 'USDⓈ-M Futures'), tag: '125x' },
+                { id: 'coinm', label: t('COIN-M Vadeli', 'COIN-M'), tag: 'PRO' },
+                { id: 'scalp', label: t('Scalp', 'Scalp'), tag: '1-TIK' },
               ] as const
-            ).map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => handleQuickMarketMode(m.id)}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-md text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                  marketMode === m.id
-                    ? m.id === 'scalp'
-                      ? 'bg-emerald-500 text-[#0B0E11]'
-                      : 'gold-gradient text-[#0B0E11]'
-                    : 'text-[#848E9C] hover:text-[#EAECEF]'
-                }`}
-              >
-                {m.id === 'scalp' && <Zap className="w-3.5 h-3.5 shrink-0" />}
-                <span>{m.label}</span>
-                <span
-                  className={`hidden sm:inline font-mono text-[9px] px-1 py-0.5 rounded leading-none ${
+            ).map((m) => {
+              const locked = m.id !== 'spot' && !isProModeActive;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => handleQuickMarketMode(m.id)}
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer whitespace-nowrap ${
                     marketMode === m.id
-                      ? 'bg-[#0B0E11]/15 text-[#0B0E11]'
-                      : 'bg-[#181A20] text-[#848E9C]'
+                      ? m.id === 'scalp'
+                        ? 'bg-[#0ECB81] text-[#07090D]'
+                        : 'gold-gradient text-[#07090D]'
+                      : locked
+                      ? 'text-[#7D8899] hover:text-[#F5D37A]'
+                      : 'text-[#8D98A9] hover:text-white'
                   }`}
                 >
-                  {m.tag}
-                </span>
-              </button>
-            ))}
+                  {locked ? (
+                    <Lock className="w-3 h-3 shrink-0 text-[#F5D37A]" />
+                  ) : (
+                    m.id === 'scalp' && <Zap className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{m.label}</span>
+                  <span
+                    className={`hidden sm:inline font-mono text-[9.5px] leading-none ${
+                      marketMode === m.id ? 'opacity-75 font-extrabold' : 'opacity-65'
+                    }`}
+                  >
+                    {m.tag}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#848E9C]">
-            <span className="px-2 py-1 rounded-md bg-emerald-500/15 border border-[#0ECB81]/40 text-[#0ECB81] font-mono text-[10px] font-extrabold">
-              {t('DEMO İŞLEM · 1:1 GERÇEK CANLI VERİ', 'DEMO TRADING · 1:1 LIVE DATA')}
-            </span>
+          {/* Right: Live Session Metrics + Whale Block Ticker + Pair Sync */}
+          <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-mono tabular-nums">
+            <div className="hidden md:flex items-center gap-3 text-[#9AA6B8]">
+              <span>
+                <span className="font-sans text-[#6E7A8C] mr-1">{t('Başarı', 'Win')}:</span>
+                <strong className="text-white">%{trainingWinRate}</strong>
+              </span>
+              <span className="text-white/15">|</span>
+              <span>
+                <span className="font-sans text-[#6E7A8C] mr-1">{t('Açık K/Z', 'uPNL')}:</span>
+                <strong
+                  className={
+                    leveragedMetrics.totalUnrealizedPnl >= 0 ? 'text-[#0ECB81]' : 'text-[#F6465D]'
+                  }
+                >
+                  {leveragedMetrics.totalUnrealizedPnl >= 0 ? '+' : ''}
+                  {formatMoney(
+                    leveragedMetrics.totalUnrealizedPnl,
+                    state.currency,
+                    state.usdTryRate,
+                    true
+                  )}
+                </strong>
+              </span>
+            </div>
+
+            {latestWhale && (
+              <button
+                type="button"
+                onClick={() => onSelectSymbol(latestWhale.symbol)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#141C2B] hover:bg-[#1C273D] border border-[#F5D37A]/30 text-[11px] transition-colors cursor-pointer"
+                title={t('Kurumsal blok emir — pariteye geç', 'Institutional block trade — jump to pair')}
+              >
+                <span
+                  className={`font-sans font-extrabold text-[10px] ${
+                    latestWhale.side === 'BUY' ? 'text-[#0ECB81]' : 'text-[#F6465D]'
+                  }`}
+                >
+                  {latestWhale.side === 'BUY' ? '▲ BALİNA' : '▼ BALİNA'}
+                </span>
+                <span className="font-sans font-bold text-white">{latestWhale.symbol}</span>
+                <span className="font-bold text-[#F5D37A]">
+                  ${Math.round(latestWhale.notionalUsd).toLocaleString('tr-TR')}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
                 void engine.syncFullBinanceUniverse();
               }}
-              className="px-2.5 py-1 rounded-md bg-[#0B0E11] hover:bg-[#1E2329] border border-[#FCD535]/45 text-[#FCD535] font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
-              title={t('Binance üzerindeki tüm aktif USDT paritelerini 1:1 gerçek fiyatlarla indir', 'Load all live Binance USDT pairs 1:1')}
+              className="h-7 px-2.5 rounded-lg bg-[#111724] hover:bg-[#192234] border border-white/[0.08] text-[#F5D37A] text-[10.5px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+              title={t('Canlı kripto paritelerini senkronize et', 'Sync live crypto pairs')}
             >
               <RefreshCw className="w-3 h-3" />
-              <span>
-                {markets.filter((m) => m.category === 'crypto').length}{' '}
-                {t('Binance Paritesi', 'Binance Pairs')}
-              </span>
+              <span>{markets.filter((m) => m.category === 'crypto').length}</span>
             </button>
+
             <button
               type="button"
               onClick={() => {
@@ -968,24 +957,16 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
                   .getElementById('pair-comments-section')
                   ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }}
-              className="px-2.5 py-1 rounded-md bg-[#0B0E11] hover:bg-[#1E2329] border border-[#2B3139] hover:border-[#FCD535]/50 text-[#EAECEF] text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+              className="hidden sm:flex h-7 px-2.5 rounded-lg bg-[#111724] hover:bg-[#192234] border border-white/[0.08] text-[#CBD5E1] hover:text-white text-[10.5px] font-semibold items-center gap-1 cursor-pointer transition-colors"
             >
-              <MessageSquare className="w-3 h-3 text-[#FCD535]" />
-              <span>{t('Yorumlar & Analiz', 'Comments & Analysis')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenTab?.('portfolio')}
-              className="hidden xl:flex text-[#FCD535] hover:underline font-semibold items-center gap-1 cursor-pointer"
-            >
-              {t('Likidasyon Riski', 'Liquidation Risk')}
-              <ArrowUpRight className="w-3 h-3" />
+              <MessageSquare className="w-3 h-3 text-[#F5D37A]" />
+              <span>{t('Yorumlar', 'Comments')}</span>
             </button>
           </div>
         </div>
 
-        {/* Row 2: Symbol Selector Trigger + Binance Futures 24h Mark / Index / Funding / OI Strip */}
-        <div className="px-3 py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        {/* Main Ticker Row: Instrument Selector + Hero Live Price + Institutional Telemetry */}
+        <div className="px-3.5 sm:px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Left: Clickable Pair Picker + Big Live Price */}
           <div className="flex items-center justify-between lg:justify-start gap-4 flex-wrap">
             <div ref={pickerRef} className="relative">
@@ -1276,14 +1257,14 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
         </div>
       </div>
 
-      {/* PORTRAIT / MOBILE NATIVE BINANCE APP PANE SWITCHER (< xl) */}
-      <div className="xl:hidden grid grid-cols-4 gap-1 bg-[#181A20] border border-[#2B3139] p-1 rounded-xl">
+      {/* PORTRAIT & LANDSCAPE MOBILE 4-PANE TERMINAL SWITCHER (< xl) */}
+      <div className="xl:hidden grid grid-cols-4 gap-1 bg-[#0C111B] border border-white/[0.08] p-1 rounded-xl">
         {(
           [
-            { id: 'chart', label: 'Grafik' },
-            { id: 'book', label: 'Emir Defteri' },
-            { id: 'trade', label: 'İşlem Yap' },
-            { id: 'positions', label: `Pozisyon (${state.positions.length})` },
+            { id: 'chart', label: t('Grafik', 'Chart') },
+            { id: 'book', label: t('Emir Defteri', 'Book') },
+            { id: 'trade', label: t('Emir Ver', 'Order') },
+            { id: 'positions', label: `${t('Pozisyon', 'Pos')} (${state.positions.length})` },
           ] as const
         ).map((pane) => (
           <button
@@ -1292,8 +1273,8 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
             onClick={() => setMobilePane(pane.id)}
             className={`py-2 px-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap truncate ${
               mobilePane === pane.id
-                ? 'bg-[#2B3139] text-[#FCD535]'
-                : 'text-[#848E9C] hover:text-[#EAECEF]'
+                ? 'bg-[#192338] text-[#F5D37A] border border-[#F5D37A]/35'
+                : 'text-[#8D98A9] hover:text-white'
             }`}
           >
             {pane.label}
@@ -1301,15 +1282,15 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
         ))}
       </div>
 
-      {/* MAIN 1:1 BINANCE FUTURES WORKSPACE GRID: CHART (7) + ORDER BOOK (2) + ORDER TICKET (3) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-2.5 items-start">
-        {/* ZONE A (7 Cols on Landscape): Chart + Full-Width Binance Bottom Positions Desk */}
-        <div className="xl:col-span-7 space-y-2.5">
-          {/* Chart Panel (Always visible on desktop, visible on mobile when mobilePane === 'chart') */}
+      {/* MAIN INSTITUTIONAL WORKSPACE GRID: CHART (7) + ORDER BOOK (2) + EXECUTION DESK (3) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-3 items-start">
+        {/* ZONE A (7 Cols): Chart Studio + Bottom Positions/Orders Desk */}
+        <div className="xl:col-span-7 space-y-3">
+          {/* Chart Panel */}
           <div
             className={`${
               mobilePane === 'chart' ? 'block' : 'hidden xl:block'
-            } bg-[#181A20] border border-[#2B3139] rounded-xl p-3 space-y-2.5`}
+            } bg-[#0C111B] border border-white/[0.08] rounded-2xl p-3.5 space-y-3`}
           >
             {/* Single Clean Chart Toolbar */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1748,11 +1729,11 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
             )}
           </div>
 
-          {/* BINANCE FUTURES BOTTOM DESK: Positions / Open Orders / Spot Wallet / History / Alerts */}
+          {/* BOTTOM DESK: Positions / Open Orders / Spot Wallet / History / Alerts */}
           <div
             className={`${
               mobilePane === 'positions' ? 'block' : 'hidden xl:block'
-            } bg-[#181A20] border border-[#2B3139] rounded-xl p-3 space-y-3`}
+            } bg-[#0C111B] border border-white/[0.08] rounded-2xl p-3.5 space-y-3`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2B3139] pb-2">
               <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
@@ -2313,72 +2294,15 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
               </>
             )}
 
-            {/* DESK 5: PRICE ALERTS */}
+            {/* DESK 5: REAL-TIME PRICE ALERTS CENTER */}
             {deskTab === 'alerts' && (
-              <div className="space-y-2.5">
-                <div className="p-2.5 rounded-lg bg-[#0B0E11] border border-[#2B3139] flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="number"
-                    step="any"
-                    value={alertPriceInput}
-                    onChange={(e) => setAlertPriceInput(e.target.value)}
-                    placeholder={`${t('Hedef Fiyat', 'Target Price')} ${currSymbol}`}
-                    className="sm:w-32 bg-[#181A20] border border-[#2B3139] rounded-md px-2.5 py-1.5 font-mono text-xs text-white"
-                  />
-                  <input
-                    type="text"
-                    value={alertNoteInput}
-                    onChange={(e) => setAlertNoteInput(e.target.value)}
-                    placeholder={t('Not (ör. Direnç kırılımı)', 'Note (e.g. Resistance breakout)')}
-                    className="flex-1 bg-[#181A20] border border-[#2B3139] rounded-md px-2.5 py-1.5 text-xs text-white"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const v = parseFloat(alertPriceInput);
-                      if (Number.isFinite(v) && v > 0) {
-                        addPriceAlert(activeInstrument.symbol, toTry(v), alertNoteInput);
-                        setAlertNoteInput('');
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-md gold-gradient text-[#0B0E11] font-bold text-xs cursor-pointer"
-                  >
-                    {t('Alarm Ekle', 'Add Alert')}
-                  </button>
-                </div>
-                {state.priceAlerts.length === 0 ? (
-                  <div className="py-4 text-center text-xs text-[#848E9C]">
-                    {t('Aktif fiyat alarmı yok.', 'No active price alerts.')}
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {state.priceAlerts.map((al) => (
-                      <div
-                        key={al.id}
-                        className="p-2.5 rounded-lg bg-[#0B0E11] border border-[#2B3139] flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2">
-                          <Clock className="w-3.5 h-3.5 text-[#FCD535]" />
-                          <span className="font-bold text-[#EAECEF]">{al.symbol}</span>
-                          <span className="font-mono text-[#FCD535]">
-                            {al.condition === 'above' ? '≥' : '≤'}{' '}
-                            {formatPrice(al.targetPriceTry, state.currency, state.usdTryRate)}
-                          </span>
-                          {al.note && <span className="text-[#848E9C]">· {al.note}</span>}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => removePriceAlert(al.id)}
-                          className="text-[#848E9C] hover:text-[#F6465D] cursor-pointer"
-                          aria-label={t('Sil', 'Delete')}
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <PriceAlertsCenter
+                engine={engine}
+                defaultSymbol={activeInstrument.symbol}
+                onNavigate={(_sec, opts) => {
+                  if (opts?.symbol) onSelectSymbol(opts.symbol);
+                }}
+              />
             )}
           </div>
         </div>
@@ -2401,13 +2325,13 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
           />
         </div>
 
-        {/* ZONE C (3 Cols on Landscape): 1:1 BINANCE FUTURES ORDER TICKET + MARGIN RATIO CARD */}
+        {/* ZONE C (3 Cols on Landscape): INSTITUTIONAL ORDER EXECUTION DESK + MARGIN CARD */}
         <div
           className={`${
             mobilePane === 'trade' ? 'block' : 'hidden xl:block'
-          } xl:col-span-3 space-y-2.5`}
+          } xl:col-span-3 space-y-3`}
         >
-          <div className="bg-[#181A20] border border-[#2B3139] rounded-xl p-3.5 space-y-3">
+          <div className="bg-[#0C111B] border border-white/[0.08] rounded-2xl p-4 space-y-3.5">
             {/* Futures Mode Controls: [Çapraz/İzole] [20x] [Tek Yön] */}
             {marketMode !== 'spot' ? (
               <>
@@ -2957,8 +2881,8 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
             )}
           </div>
 
-          {/* 1:1 BINANCE MARGIN RATIO & ACCOUNT HEALTH CARD */}
-          <div className="bg-[#181A20] border border-[#2B3139] rounded-xl p-3.5 space-y-2.5">
+          {/* INSTITUTIONAL MARGIN RATIO & ACCOUNT HEALTH CARD */}
+          <div className="bg-[#0C111B] border border-white/[0.08] rounded-2xl p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="text-xs font-bold text-[#EAECEF] flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-[#0ECB81]" />
@@ -3050,6 +2974,20 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
               Portföy & Kaldıraç Risk Simülatörü
             </button>
           </div>
+
+          {/* TRADER EMOTIONAL & PSYCHOLOGICAL STATE ANALYSIS CARD */}
+          <TraderPsychologyCard
+            instrument={activeInstrument}
+            candles={candles}
+            leverage={leverage}
+            marketMode={marketMode}
+            enableTpSl={enableTpSl}
+            positions={state.positions}
+            trades={state.trades}
+            liveWhaleTrades={liveWhaleTrades}
+            onApplySafeLeverage={() => setLeverage(Math.min(5, allowedMaxLeverage))}
+            onEnableProtection={() => setEnableTpSl(true)}
+          />
         </div>
       </div>
 
@@ -3063,9 +3001,9 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
         playerName={state.playerName}
       />
 
-      {/* PORTRAIT / MOBILE STICKY BINANCE QUICK-TRADE BAR (Visible when viewing Chart or OrderBook) */}
+      {/* PORTRAIT & LANDSCAPE MOBILE STICKY QUICK-TRADE BAR (Chart / Book Mode) */}
       {(mobilePane === 'chart' || mobilePane === 'book') && (
-        <div className="xl:hidden fixed bottom-[58px] left-0 right-0 z-30 bg-[#181A20]/98 backdrop-blur-md border-t border-[#2B3139] px-3 py-2 flex items-center gap-2 shadow-2xl">
+        <div className="xl:hidden fixed bottom-[56px] left-0 right-0 z-30 bg-[#0B101A]/96 backdrop-blur-xl border-t border-white/[0.08] px-3 py-2 flex items-center gap-2 shadow-2xl">
           <button
             type="button"
             onClick={() => {
@@ -3073,10 +3011,10 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
               if (marketMode === 'spot') setSpotSide('buy');
               setMobilePane('trade');
             }}
-            className="flex-1 py-2.5 rounded-lg bg-[#0ECB81] text-[#0B0E11] font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+            className="flex-1 h-10 rounded-xl bg-[#0ECB81] text-[#07090D] font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
           >
             <TrendingUp className="w-4 h-4" />
-            {marketMode === 'spot' ? 'Spot Al' : `Al / Long (${leverage}x)`}
+            {marketMode === 'spot' ? t('Spot Al', 'Buy Spot') : `${t('Al / Long', 'Long')} (${leverage}x)`}
           </button>
           <button
             type="button"
@@ -3085,10 +3023,10 @@ export const BinanceFuturesTerminal: React.FC<BinanceFuturesTerminalProps> = ({
               if (marketMode === 'spot') setSpotSide('sell');
               setMobilePane('trade');
             }}
-            className="flex-1 py-2.5 rounded-lg bg-[#F6465D] text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+            className="flex-1 h-10 rounded-xl bg-[#F6465D] text-white font-extrabold text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
           >
             <TrendingDown className="w-4 h-4" />
-            {marketMode === 'spot' ? 'Spot Sat' : `Sat / Short (${leverage}x)`}
+            {marketMode === 'spot' ? t('Spot Sat', 'Sell Spot') : `${t('Sat / Short', 'Short')} (${leverage}x)`}
           </button>
         </div>
       )}
